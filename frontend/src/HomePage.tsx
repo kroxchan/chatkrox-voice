@@ -202,26 +202,25 @@ function CallSurface({configRef,armed,config,onSave}: {configRef:RefObject<Confi
     }catch(e){if(id===generation.current){armed.current=false;if(!regression)await session.end().catch(()=>undefined);setError(errorText(e));}}
     finally{clearTimeout(timeout);if(id===generation.current){armed.current=false;setPending(false);}}
   }
-  const state=pending?'正在接通':ending?'正在挂断':active?({listening:'我在听',thinking:'正在思考',speaking:'正在说话',initializing:'正在准备',failed:'连接出现问题'}[agent.state]||'通话中'):'准备好就开始';
+  const state=ending?'正在挂断':pending?'正在接通':active?({listening:'聆听中',thinking:'生成回复',speaking:'回应中',initializing:'正在准备',failed:'连接出现问题'}[agent.state]||'通话中'):duration>0?'通话结束':'未开始';
   const elapsed=`${String(Math.floor(duration/60)).padStart(2,'0')}:${String(duration%60).padStart(2,'0')}`;
   return <MotionConfig reducedMotion="user"><div className={`voice-app ${page==='call'?'phone-screen':'settings-screen'}`}>
-    <header className="voice-nav"><div className="voice-brand"><span>LiveKit</span></div>
+    <header className="voice-nav"><div className="voice-brand"><span>通话</span></div>
       <motion.button whileTap={{scale:.96}} transition={{type:'spring',bounce:0,duration:.25}} className="nav-action" onClick={()=>navigate(page==='call'?'settings':'call')} aria-label={page==='call'?'打开设置':'返回通话'}><Icon kind={page==='call'?'settings':'back'} /><span>{page==='call'?'设置':'返回通话'}</span></motion.button></header>
     {page==='settings'?<Settings config={config} locked={locked} clearKeys={()=>{onSave({...config,deepseekKey:'',minimaxKey:'',remember:false});}} cancel={()=>navigate('call')} save={c=>{const persisted=onSave(c);setHint(persisted?'设置已保存。':'设置已保留在内存，浏览器不允许会话存储。');setError('');navigate('call');}} />:
       <motion.main className="call-page" initial={{opacity:0}} animate={{opacity:1}} transition={{duration:.16}}>
-        <section className="call-heading"><h1>语音助手</h1><div className="call-presence"><span role="status">{state}</span>{active&&<span className="call-duration">{elapsed}</span>}</div></section>
-        <div className={`call-visual ${active?'active':''} ${agent.state==='speaking'?'speaking':''} ${agent.state==='thinking'?'thinking':''}`}>
-          <div className="visual-ring" aria-hidden="true"></div>
-          <motion.div className="voice-circle" animate={{scale:active?1:0.94}} transition={{type:'spring',bounce:0,duration:.4}} aria-hidden="true">
-            <div className="circle-light"></div><div className="voice-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <section className="call-heading"><div className="call-presence"><span role="status">{state}</span>{active&&<span className="call-duration">{elapsed}</span>}</div></section>
+        <div className={`call-visual ${active?'active':''} ${pending?'connecting':''} ${agent.state==='speaking'?'speaking':''} ${agent.state==='thinking'?'thinking':''}`}>
+          <motion.div className="voice-circle" animate={{scale:active?1:.98}} transition={{type:'spring',bounce:0,duration:.35}} aria-hidden="true">
+            <div className="voice-wave"><i></i><i></i><i></i><i></i><i></i></div>
           </motion.div>
         </div>
         <section className="subtitle-area" aria-label="文字聊天记录">
-          <div className="conversation-scroll" role="log" aria-live="polite" aria-relevant="additions text">{messages.length===0?<p className="subtitle-placeholder">{active?'我在听，请说话。':'通话字幕会显示在这里'}</p>:messages.map((m,index)=><motion.article initial={{opacity:0}} animate={{opacity:1}} transition={{duration:.18}} key={m.id} className={`subtitle-line ${m.role} ${index===messages.length-1?'latest':''}`}><span className="subtitle-speaker">{m.role==='user'?'你':'助手'}{m.partial?' · 转写中':''}</span><p>{m.text}</p></motion.article>)}<div ref={scrollEnd} /></div>
+          <div className="conversation-scroll" role="log" aria-live="polite" aria-relevant="additions text">{messages.length===0?<p className="subtitle-placeholder">字幕</p>:messages.map((m,index)=><motion.article initial={{opacity:0}} animate={{opacity:1}} transition={{duration:.18}} key={m.id} className={`subtitle-line ${m.role} ${index===messages.length-1?'latest':''}`}><span className="subtitle-speaker">{m.role==='user'?'你':'助手'}{m.partial?' · 转写中':''}</span><p>{m.text}</p></motion.article>)}<div ref={scrollEnd} /></div>
         </section>
         {error&&<p className="call-error" role="alert">{error}<button className="text-button" onClick={()=>navigate('settings')}>检查设置</button></p>}
         <div className="call-dock"><div className="phone-action"><motion.button whileTap={{scale:.91}} transition={{type:'spring',bounce:0,duration:.25}} aria-label={ending?'正在挂断':active||pending?'挂断':'开始通话'} className={`call-button ${active||pending?'hangup':''}`} onClick={()=>void(active||pending?hangup():start())} disabled={ending}><Icon kind="phone" /></motion.button><span className="phone-action-label">{ending?'正在挂断…':active||pending?'挂断':'开始通话'}</span></div>
-          <span className="dock-note">{active?'麦克风常开 · 可以随时插话':hint||'建议佩戴耳机，让每一句都更清晰。'}</span>
+          {hint&&!active&&<span className="dock-note" role="status">{hint}</span>}
           {active&&!canPlayAudio&&!regression&&<button className="text-button" onClick={()=>void session.room.startAudio().catch(e=>setError(errorText(e)))}>允许播放声音</button>}
         </div>
         {regression&&<p className="regression-banner">界面回归测试 · 模拟对话，不调用麦克风或外部模型</p>}

@@ -22,7 +22,7 @@
 - DeepSeek OpenAI 兼容 API，真实模型生成开场问候。
 - MiniMax HTTP SSE 音频流，按句接入 LiveKit TTS StreamAdapter；保留 Mac Tingting 音色可手动切回，不静默回退。
 - MiniMax `/v1/get_voice` 查询全部可用音色，前端分组、筛选、下拉选择和手填 voice_id。
-- iOS 通话式全屏主页：中央圆形动态主体、下方滚动字幕、底部圆形开始/挂断按钮；没有卡片和聊天气泡，挂断后字幕仍保留在当前页。
+- 黑白灰极简通话主页：纯色背景、细线圆形动效、下方滚动字幕、底部单个开始/挂断按钮；没有渐变、发光、装饰球、彩色强调、卡片或聊天气泡，挂断后字幕仍保留在当前页。动效仅表示会话状态，不是实时音量仪表。
 - 界面参考 [apple-design](https://github.com/emilkowalski/skills) 的响应、克制、系统字体与可访问性原则；按压使用无回弹 spring，尊重减少动画/透明度和高对比度偏好。不是 Apple 官方界面或产品。
 - 独立 `#settings` 设置页：Key、TTS、账户地区、声音查询/筛选/选择、记忆开关；切页不销毁 LiveKit 会话。
 - 用 LiveKit `useTranscriptions` 按 segment 更新实时文字，不把诊断提示冒充聊天记录；连接/模型/TTS 错误独立显示。
