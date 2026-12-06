@@ -1,0 +1,16 @@
+@import "tailwindcss";
+@theme {
+  --color-background: #ffffff;
+  --color-foreground: #202530;
+  --color-card: #ffffff;
+  --color-muted-foreground: #657082;
+  --color-primary: #2563eb;
+  --color-primary-foreground: #ffffff;
+  --color-border: #dce1ea;
+}
+@layer base {
+  * { border-color: var(--color-border); }
+  body { margin: 0; background: #f8fafc; color: var(--color-foreground); font-family: -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; }
+  button, input, select { font: inherit; }
+  button:not(:disabled) { cursor: pointer; }
+}

@@ -1,0 +1,128 @@
+# LiveKit Miaoda Voice
+
+中文通话式语音助手：**浏览器常开麦 → LiveKit → Silero VAD / Whisper → DeepSeek → MiniMax TTS 或 Mac 音色 → 浏览器播放**。支持助手说话时插话截停，支持 MiniMax 系统、克隆和文生音色查询与选择。
+
+> 这是基于开源 LiveKit 的实验性集成项目，不是 LiveKit、DeepSeek、MiniMax 或妙搭官方产品。后端目前面向 **macOS、同一台电脑、仅回环连接、单通话**。妙搭只托管前端；不是把 Python/WebRTC 服务器部署进妙搭。
+
+## 致谢与来源
+
+感谢 **LiveKit 团队及所有开源贡献者**，他们提供的媒体传输、AgentSession、轮次/打断处理和 React 会话组件，让本项目无需重造 RTC 系统。
+
+- [LiveKit React Agent Starter](https://github.com/livekit-examples/agent-starter-react)：参考基线 `a9b1d2a6e47a3c1caf179b27da40bbffc4ef83bb`。`frontend/src/components/AgentSessionProvider.tsx` 来自该 Starter 的会话包装模式，复用 `SessionProvider`、`RoomAudioRenderer`、`useSession`、`useAgent` 与 TokenSource。
+- [LiveKit Python Agent Starter](https://github.com/livekit-examples/agent-starter-python)：参考基线 `381ac11180bb18e0837d65bd50c4868a5bb84f87`。本项目沿用 Agent/AgentSession 架构，改为本机 RTC 服务与用户自填模型/TTS Key；没有保留 Starter 默认的 LiveKit Inference 托管依赖。
+- [LiveKit Server](https://github.com/livekit/livekit)、[LiveKit Agents](https://github.com/livekit/agents)、[LiveKit React Components](https://github.com/livekit/components-js)
+- [Faster Whisper](https://github.com/SYSTRAN/faster-whisper)、[Silero VAD](https://github.com/snakers4/silero-vad)
+
+上游 MIT 版权及许可原文保留在 `licenses/`。新增集成代码以 MIT 发布；第三方依赖、模型和在线服务各自遵循其许可/条款。这里不是官方仓库的完整 fork，未将上游整个演示界面或模型权重搬进来。
+
+## 功能
+
+- 浏览器一次接通、麦克风保持开启，不需按住说话。
+- VAD 分轮、助手播放期间允许插话并截停旧播报。
+- DeepSeek OpenAI 兼容 API，真实模型生成开场问候。
+- MiniMax HTTP SSE 音频流，按句接入 LiveKit TTS StreamAdapter；保留 Mac Tingting 音色可手动切回，不静默回退。
+- MiniMax `/v1/get_voice` 查询全部可用音色，前端分组、筛选、下拉选择和手填 voice_id。
+- 页面显示后端语音检测、识别文本、模型回复、TTS 来源及错误。
+- Key 从实际输入框读取，支持粘贴/自动填充；只有点击开始/查询时才向本机接口发送，不提前空请求。
+
+**双工边界**：WebRTC 支持同时收发，应用允许常开麦和 barge-in。但识别 → 文本 LLM → TTS 仍是分轮流水线，不是原生双音频流模型；Whisper base CPU 识别有延迟，VAD 也可能误切分或误打断。
+
+## 快速开始（Mac）
+
+需要 Node.js 22.12+、Python 3.12、uv、LiveKit Server；Chrome 使用真实麦克风，建议戴耳机。
+
+### 1. 安装 LiveKit Server
+
+参考 [LiveKit 本机自部署文档](https://docs.livekit.io/transport/self-hosting/local/)。如果使用 Homebrew：
+
+```bash
+brew install livekit
+livekit-server --version
+```
+
+部署时使用的 LiveKit Server 是 1.13.11。仓库不包含服务器二进制；也可自行下载/构建并用 `LIVEKIT_SERVER_BIN` 指定绝对路径。安装及下载依赖由使用者自行执行。
+
+### 2. 安装后端、下载识别模型
+
+```bash
+cd backend
+uv sync --python 3.12
+.venv/bin/python src/download_model.py
+bash start.command
+```
+
+模型从 `Systran/faster-whisper-base` 下载到 `backend/whisper-base/`，不进 Git。启动脚本检查端口，随机生成当次 LiveKit 协作凭证，仅监听 `127.0.0.1`。不需要注册 LiveKit Cloud。
+
+### 3. 启动前端（另一个终端）
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+在 **运行后端的同一台 Mac 的 Chrome** 打开 `http://127.0.0.1:5173`。请使用这个主机名，不要改成 `localhost`，因为本机接口严格校验 Origin。
+
+填 DeepSeek API Key。声音选择 MiniMax 时填 MiniMax Key、账户地区、模型；点击“查询可用声音”后选自己的克隆声音，再点击“开始通话”并允许麦克风。未激活的快速克隆音色可能尚未出现在查询结果里，可先手填克隆时返回的 voice_id。
+
+模型默认 `deepseek-flash`，TTS 默认 `speech-2.8-turbo`。这些是本次集成实际使用的配置，模型可用性受供应商及账号影响。DeepSeek 可通过 `DEEPSEEK_MODEL` 调整；若使用不兼容思考参数的模型，应同步修改 `backend/src/agent.py`。
+
+## 发布到你自己的妙搭应用
+
+此仓库未包含原测试应用 ID、发布 URL、账号资料或企业内部接口。需你自己的妙搭账号及前端部署入口。
+
+1. 在妙搭创建/导入前端应用，将 `frontend/` 作为前端项目；自行创建 `spark.json`，可从 `docs/spark.example.json` 复制后填写自己的 app.id。
+2. 构建产物分为 `dist/output/`（页面/routes）与 `dist/output_resource/`（JS/CSS）；构建链路可注入 `MIAODA_CLIENT_BASE_PATH` 和 `MIAODA_RESOURCE_CDN_PREFIX`。
+3. 本机后端要把 Origin 设置成你的发布页的**来源**（协议 + 域名 + 可选端口，不包含路径）。
+
+```bash
+cd backend
+VOICE_ALLOWED_ORIGIN=https://your-published-host.example bash start.command
+```
+
+4. 在同一台 Mac 的 Chrome 打开已发布页面，必要时允许本地网络访问和麦克风。页面中的 Token/音色查询请求仍直连 `127.0.0.1:18787`；媒体连接 `ws://127.0.0.1:7880`、UDP 7882，**没有公网入口**。
+
+发布页不是公共可聊服务：其他人的电脑没有启动后端就不能使用。这份前端构建和配置由本项目维护，不要求妙搭 AI 重新生成另一套代码。
+
+## 安全与费用
+
+- DeepSeek/MiniMax Key 不写入后端文件、Git、日志或网页构建。默认仅页面内存和该次会话持有。
+- 可主动勾选 DeepSeek “本标签页记住 Key”，使用未加密 sessionStorage，最多两小时；不建议公用电脑使用。MiniMax Key 当前仅内存，刷新后需重填。
+- 麦克风原始音频由本机 Whisper 识别；识别文本和对话发送至 DeepSeek，助手回复文本发送至所选地区 MiniMax 合成。Key 只发往本机代理及对应供应商。
+- DeepSeek/MiniMax API 用量按你账户计费；模型/音色查询是否收费以供应商当前规则为准，不承诺免费。
+- 仅精确 Origin + Host 校验、单通话和随机短期 token，不是生产级账户鉴权。Origin 不能替代登录；本机其他恶意软件仍可能访问接口。不要对公网开放。
+- 克隆音色请仅使用本人或已明确授权的声音，不用于冒充、欺诈。
+
+## 验证
+
+```bash
+cd frontend
+npm run build
+# 隔离前端回归：只用占位 Key，不开真实麦克风、不调用外部模型
+VOICE_INPUT_REGRESSION=1 npm run dev
+
+cd ../backend
+PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
+# 可选：需本地 Whisper 模型、LiveKit 二进制和 Mac Tingting，使用模型替身
+.venv/bin/python src/mac_pipeline_smoke.py
+```
+
+输入回归占位值：DeepSeek `sk-placeholder-input-test-not-a-real-key`，MiniMax `minimax-placeholder-input-not-real`。回归页能查询模拟音色，选 `test-clone-voice` 后点击开始；`/__input_regression/result` 仅返回布尔结果和模拟 voice_id。此模式 **只在显式开发开关启用**，生产构建不包含模拟行为。
+
+现场原版本已由使用者确认通话可用，后续声音查询也确认可用；仓库导出进行了类型/构建及协议单测。自动测试使用合成中文和模型替身，不能代表每个使用者的真实 Key、麦克风、网络、克隆音色与插话体验均已验收。
+
+## 项目结构
+
+```text
+frontend/             React/Vite 前端、输入和音色选择
+backend/src/          LiveKit 本机桥接、Whisper、DeepSeek、MiniMax
+backend/start.command 回环服务器与桥接启动
+backend/tests/        无真实 Key 的协议测试
+scripts/              发布前敏感信息扫描
+licenses/             上游许可证原文
+docs/                 架构、妙搭配置模板
+```
+
+## 已知限制
+
+目前 macOS 专用；单通话最长一小时，后端运行窗口默认八小时，可用 `LOCAL_VOICE_LIMIT` 调整。浏览器本地网络策略、CPU/VAD 性能和供应商限流会影响体验；不提供生产运维、远程公网 RTC、账号隔离或原生语音双流模型。关闭启动终端即停止后端。

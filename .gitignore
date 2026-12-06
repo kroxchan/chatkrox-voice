@@ -1,0 +1,25 @@
+# Never commit credentials, captured audio, model weights or local deployments
+.env
+.env.*
+*.pem
+*.key
+*.log
+*.aiff
+*.wav
+*.mp3
+*.mp4
+*.onnx
+*.bin
+*.zip
+*.tar.gz
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+dist/
+backend/whisper-base/
+backend/livekit/
+.cache/
+spark.json
+!docs/spark.example.json
