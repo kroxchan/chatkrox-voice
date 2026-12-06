@@ -6,11 +6,11 @@
   font-optical-sizing:auto; letter-spacing:0; line-height:1.5; min-height:100svh; display:flex; flex-direction:column;
 }
 .voice-app * {box-sizing:border-box}
-.voice-app button,.voice-app input,.voice-app select {font:inherit; touch-action:manipulation}
+.voice-app button,.voice-app input,.voice-app select,.voice-app textarea {font:inherit; touch-action:manipulation}
 .voice-app button {cursor:pointer; -webkit-tap-highlight-color:transparent}
 .voice-app button:active {filter:brightness(.92)}
 .voice-app button:disabled {cursor:default; opacity:.45}
-.voice-app :is(input,select,button):focus-visible {outline:2px solid currentColor; outline-offset:4px}
+.voice-app :is(input,select,textarea,button):focus-visible {outline:2px solid currentColor; outline-offset:4px}
 .voice-nav {position:sticky; top:0; z-index:10; display:flex; align-items:center; justify-content:space-between; min-height:4.5rem; padding:1rem clamp(1.25rem,4vw,2.5rem); background:var(--background)}
 .voice-brand {font-size:.8125rem; font-weight:400; color:var(--secondary)}
 .nav-action {display:flex; gap:.4rem; align-items:center; justify-content:center; min-height:2.75rem; border:0; border-radius:.4rem; padding:.6rem .75rem; background:none; color:var(--ink); font-size:.8125rem!important; font-weight:400}
@@ -25,9 +25,10 @@
 .card-heading h2 {font-size:.9375rem; font-weight:500; margin:0 0 .3rem}
 .card-heading p {font-size:.75rem; color:var(--secondary); margin:0}
 .voice-field {display:flex; flex-direction:column; gap:.5rem; margin:1rem 0; font-size:.8125rem; font-weight:400; color:var(--ink)}
-.voice-field input,.voice-field select {min-width:0; width:100%; min-height:2.8rem; padding:.65rem .75rem; border:1px solid var(--line); border-radius:.35rem; background:var(--surface); color:var(--ink); font-size:.875rem; font-weight:400}
-.voice-field input::placeholder {color:var(--secondary)}
-.voice-field input:focus,.voice-field select:focus {border-color:var(--ink)}
+.voice-field input,.voice-field select,.voice-field textarea {min-width:0; width:100%; min-height:2.8rem; padding:.65rem .75rem; border:1px solid var(--line); border-radius:.35rem; background:var(--surface); color:var(--ink); font-size:.875rem; font-weight:400}
+.voice-field textarea {resize:vertical; line-height:1.7; min-height:9rem}
+.voice-field input::placeholder,.voice-field textarea::placeholder {color:var(--secondary)}
+.voice-field input:focus,.voice-field select:focus,.voice-field textarea:focus {border-color:var(--ink)}
 .field-row {display:grid; grid-template-columns:1fr 1fr; gap:1rem}
 .field-note {font-size:.75rem; color:var(--secondary); line-height:1.7; margin:.7rem 0}
 .primary-action,.secondary-action {min-height:2.75rem; border:1px solid var(--line); border-radius:.35rem; padding:.65rem 1rem; font-size:.8125rem!important; font-weight:400}

@@ -18,6 +18,7 @@ from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS
 from livekit.plugins import silero
 
 from agent import build_llm
+from persona import normalize_persona, build_instructions, GREETING_INSTRUCTIONS
 from local_voice_test import OfflineSTT
 from minimax_tts import MiniMaxTTS, BASES, MODELS, DEFAULT_VOICE, query_voices
 
@@ -112,12 +113,12 @@ async def run():
             t.with_kind('agent').with_name('DeepSeek').with_attributes({'lk.agent.state': 'initializing'})
         return t.to_jwt()
 
-    async def serve_call(name, user, deepseek_key, tts_settings=None):
+    async def serve_call(name, user, deepseek_key, tts_settings=None, persona=''):
         room = rtc.Room()
         recognizer = stt.StreamAdapter(stt=ChineseSTT(model), vad=vad)
         voice_engine = MiniMaxTTS(**tts_settings) if tts_settings else MacTTS()
         synth = tts.StreamAdapter(tts=voice_engine)
-        agent = Agent(instructions='你是中文语音助手。自然、简短地回答，通常一两句话。不用 Markdown。', llm=build_llm(deepseek_key))
+        agent = Agent(instructions=build_instructions(persona), llm=build_llm(deepseek_key))
         conn = asyncio.Event()
         departure = asyncio.Event()
         session = AgentSession(stt=recognizer, tts=synth, vad=vad, aec_warmup_duration=0,
@@ -191,7 +192,7 @@ async def run():
             print('session connected; model greeting requested', flush=True)
             await report('tts', f'当前声音：MiniMax / {tts_settings["model"]} / {tts_settings["voice"]}' if tts_settings else '当前声音：Mac 本机 Tingting')
             await report('ready', '语音服务已接通，正在请求 DeepSeek 开场回复')
-            session.generate_reply(instructions='只说一句简短中文问候，告诉用户可以直接说话。不超过二十个汉字。', allow_interruptions=True)
+            session.generate_reply(instructions=GREETING_INSTRUCTIONS, allow_interruptions=True)
             await asyncio.wait_for(departure.wait(), 3600)
         except TimeoutError:
             pass
@@ -228,6 +229,10 @@ async def run():
             deepseek_key = settings.get('apiKey', '') if isinstance(settings, dict) else ''
             if not isinstance(deepseek_key, str) or not re.fullmatch(r'sk-[A-Za-z0-9_-]{12,120}', deepseek_key):
                 return web.json_response({'error': 'invalid_key_format'}, status=400, headers=cors())
+            try:
+                persona = normalize_persona(settings.get('persona', ''))
+            except ValueError:
+                return web.json_response({'error':'persona_invalid'},status=400,headers=cors())
             provider = settings.get('ttsProvider', 'mac')
             tts_settings = None
             if provider == 'minimax':
@@ -246,7 +251,7 @@ async def run():
                 return web.json_response({'error': failure}, status=502, headers=cors())
             ident = secrets.token_hex(10)
             room_name, user = f'deepseek-{ident}', f'browser-{ident}'
-            job = asyncio.create_task(serve_call(room_name, user, deepseek_key, tts_settings))
+            job = asyncio.create_task(serve_call(room_name, user, deepseek_key, tts_settings, persona))
             jobs.add(job)
             job.add_done_callback(done)
             return web.json_response({'server_url': RTC, 'participant_token': token(room_name, user)}, headers=cors())
@@ -277,7 +282,7 @@ async def run():
                 return web.json_response({'error':code},status=502,headers=cors())
             return web.json_response({'voices':result},headers=cors())
 
-    app = web.Application(client_max_size=16384)
+    app = web.Application(client_max_size=49152)
     app.router.add_route('POST', '/minimax/voices', voices)
     app.router.add_route('OPTIONS', '/minimax/voices', voices)
     app.router.add_route('POST', '/token', issue)

@@ -15,9 +15,9 @@ const preferencesStorage = 'livekit-miaoda-voice:settings';
 const lifetime = 2 * 60 * 60 * 1000;
 const groups = { cloned: '我的克隆声音', generated: '文生声音', system: '系统声音' };
 type Voice = { id: string; name: string; kind: keyof typeof groups; description: string };
-type Config = { deepseekKey: string; minimaxKey: string; provider: 'mac' | 'minimax'; region: 'cn' | 'global'; model: string; voice: string; remember: boolean };
+type Config = { deepseekKey: string; minimaxKey: string; provider: 'mac' | 'minimax'; region: 'cn' | 'global'; model: string; voice: string; persona: string; remember: boolean };
 type Message = { id: string; role: 'user' | 'assistant'; text: string; time: number; partial?: boolean };
-const defaults: Config = { deepseekKey: '', minimaxKey: '', provider: 'mac', region: 'cn', model: 'speech-2.8-turbo', voice: 'Chinese (Mandarin)_Lyrical_Voice', remember: false };
+const defaults: Config = { deepseekKey: '', minimaxKey: '', provider: 'mac', region: 'cn', model: 'speech-2.8-turbo', voice: 'Chinese (Mandarin)_Lyrical_Voice', persona: '', remember: false };
 
 function readSecret(name: string) {
   try {
@@ -34,11 +34,11 @@ function loadConfig(): Config {
   const p = preferences as Partial<Config>;
   return { ...defaults, provider: p.provider === 'minimax' ? 'minimax' : 'mac', region: p.region === 'global' ? 'global' : 'cn',
     model: ['speech-2.8-turbo','speech-2.8-hd','speech-2.6-turbo','speech-2.6-hd','speech-02-turbo'].includes(p.model || '') ? p.model! : defaults.model,
-    voice: typeof p.voice === 'string' ? p.voice : defaults.voice, deepseekKey, minimaxKey, remember: !!(deepseekKey || minimaxKey) };
+    voice: typeof p.voice === 'string' ? p.voice : defaults.voice, persona: typeof p.persona === 'string' && p.persona.length <= 4000 ? p.persona : '', deepseekKey, minimaxKey, remember: !!(deepseekKey || minimaxKey) };
 }
 function persist(config: Config) {
   try {
-    sessionStorage.setItem(preferencesStorage, JSON.stringify({ provider: config.provider, region: config.region, model: config.model, voice: config.voice }));
+    sessionStorage.setItem(preferencesStorage, JSON.stringify({ provider: config.provider, region: config.region, model: config.model, voice: config.voice, persona: config.persona }));
     for (const [name,key] of [[deepseekStorage,config.deepseekKey],[minimaxStorage,config.minimaxKey]]) {
       if (config.remember && key) sessionStorage.setItem(name,JSON.stringify({apiKey:key,expiresAt:Date.now()+lifetime}));
       else sessionStorage.removeItem(name);
@@ -53,6 +53,7 @@ function validate(config: Config) {
   if (!/^sk-[A-Za-z0-9_-]{12,120}$/.test(config.deepseekKey)) return '请先在设置中填写有效格式的 DeepSeek Key。';
   if (config.provider === 'minimax' && (config.minimaxKey.length < 16 || /\s/.test(config.minimaxKey))) return '请在设置中填写完整的 MiniMax Key。';
   if (config.provider === 'minimax' && !config.voice.trim()) return '请选择声音，或填写音色 ID。';
+  if (config.persona.length > 4000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(config.persona)) return '角色设定最多 4000 字，不能包含控制字符。';
   return '';
 }
 function errorText(error: unknown) {
@@ -60,6 +61,7 @@ function errorText(error: unknown) {
   if (error instanceof Error && error.name === 'NotFoundError') return '没有找到可用麦克风，请检查设备。';
   const code = error instanceof Error ? error.message : '';
   const errors: Record<string,string> = {
+    persona_invalid:'角色设定格式不正确，请检查长度和内容。',
     local_backend_unavailable: '连不到本机语音服务，请先启动 Mac 后端。', local_backend_busy: '另一通电话尚未结束，请稍后重拨。',
     deepseek_key_rejected:'DeepSeek Key 鉴权失败，请到设置检查。',deepseek_balance:'DeepSeek 账户余额不足。',deepseek_rate_limit:'DeepSeek 暂时限流，请稍后重试。',
     deepseek_unavailable:'本机暂时无法连接 DeepSeek。',deepseek_model_unavailable:'此账户下没有配置的 DeepSeek 模型。',invalid_key_format:'DeepSeek Key 格式不正确。',
@@ -78,13 +80,13 @@ function Icon({ kind }: { kind: 'phone' | 'settings' | 'back' | 'close' }) {
 
 function Settings({ config, save, cancel, locked, clearKeys }: { config: Config; save:(value:Config)=>void;cancel:()=>void;locked:boolean;clearKeys:()=>void }) {
   const [draft,setDraft]=useState(config);
-  const dsInput=useRef<HTMLInputElement>(null), miniInput=useRef<HTMLInputElement>(null);
+  const dsInput=useRef<HTMLInputElement>(null), miniInput=useRef<HTMLInputElement>(null), personaInput=useRef<HTMLTextAreaElement>(null);
   const [voices,setVoices]=useState<Voice[]>([]),[search,setSearch]=useState(''),[loading,setLoading]=useState(false),[notice,setNotice]=useState('');
   const queryId=useRef(0);
   useEffect(()=>{queryId.current++;setVoices([]);setNotice('');setLoading(false);},[draft.minimaxKey,draft.region]);
   useEffect(()=>()=>{queryId.current++;},[]);
   function currentDraft() {
-    return {...draft,deepseekKey:normalizeKey(dsInput.current?.value ?? draft.deepseekKey,'deepseek'),minimaxKey:normalizeKey(miniInput.current?.value ?? draft.minimaxKey,'minimax'),voice:draft.voice.trim()};
+    return {...draft,deepseekKey:normalizeKey(dsInput.current?.value ?? draft.deepseekKey,'deepseek'),minimaxKey:normalizeKey(miniInput.current?.value ?? draft.minimaxKey,'minimax'),persona:(personaInput.current?.value ?? draft.persona).trim(),voice:draft.voice.trim()};
   }
   async function query() {
     const c=currentDraft();
@@ -106,6 +108,11 @@ function Settings({ config, save, cancel, locked, clearKeys }: { config: Config;
   return <motion.main className="voice-settings" initial={{opacity:0}} animate={{opacity:1}} transition={{duration:.16}}>
     <header className="settings-intro"><h1>通话设置</h1><p>模型、声音与隐私。保存后直接开始通话。</p></header>
     <form onSubmit={submit}>
+      <section className="settings-card"><div className="card-heading"><h2>角色设定</h2><p>Persona · 从下一通电话开始生效</p></div>
+        <label className="voice-field">人设与对话方式<textarea ref={personaInput} defaultValue={draft.persona} onInput={e=>setDraft({...draft,persona:e.currentTarget.value})} maxLength={4000} rows={6} disabled={locked} placeholder="例如：你是一位耐心的英语口语教练。每次只问一个问题，先自然回应，再简短纠正用词。语气轻松，不说教。" /></label>
+        <p className="field-note">留空使用默认中文助手。设定会保留在本标签页，随通话发送给 DeepSeek；不要填写密钥或隐私资料。人设不等于额外工具权限。</p>
+        <button type="button" className="secondary-action" disabled={locked} onClick={()=>{if(personaInput.current)personaInput.current.value='';setDraft({...draft,persona:''});}}>恢复默认角色</button>
+      </section>
       <section className="settings-card"><div className="card-heading"><div><h2>对话模型</h2><p>DeepSeek</p></div></div>
         <label className="voice-field">DeepSeek API Key<input ref={dsInput} type="password" defaultValue={draft.deepseekKey} onInput={e=>setDraft({...draft,deepseekKey:e.currentTarget.value})} autoComplete="off" spellCheck={false} disabled={locked} placeholder="填写你的 DeepSeek Key" /></label>
       </section>
@@ -235,7 +242,7 @@ export default function HomePage(){
   const tokenSource=useMemo(()=>TokenSource.literal(async()=>{
     if(!armed.current)return {serverUrl:'ws://127.0.0.1:7880',participantToken:''};
     const c=configRef.current;
-    const body={apiKey:c.deepseekKey,ttsProvider:c.provider,...(c.provider==='minimax'?{minimaxKey:c.minimaxKey,minimaxRegion:c.region,minimaxModel:c.model,minimaxVoice:c.voice}:{})};
+    const body={apiKey:c.deepseekKey,persona:c.persona,ttsProvider:c.provider,...(c.provider==='minimax'?{minimaxKey:c.minimaxKey,minimaxRegion:c.region,minimaxModel:c.model,minimaxVoice:c.voice}:{})};
     const r=await fetch(tokenEndpoint,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',cache:'no-store',redirect:'error',body:JSON.stringify(body),signal:AbortSignal.timeout(18000)}).catch(()=>{throw new Error('local_backend_unavailable');});
     const d=await r.json();if(!r.ok)throw new Error(d.error||'local_backend_unavailable');
     if(regression)return d;

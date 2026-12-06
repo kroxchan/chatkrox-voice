@@ -19,10 +19,11 @@ function miaodaOutput(): Plugin {
 function regression(): Plugin {
   return {name:'input-regression',apply:'serve',configureServer(server) {
     if(process.env.VOICE_INPUT_REGRESSION!=='1')return;
-    const stats={count:0,deepseekMatches:false,minimaxMatches:false,voice:''};
+    const stats={count:0,deepseekMatches:false,minimaxMatches:false,voice:'',personaMatches:false};
     server.middlewares.use('/__input_regression/token',(req,res)=>{
       let text='';req.on('data',chunk=>text+=chunk);req.on('end',()=>{
         const body=JSON.parse(text);stats.count++;stats.deepseekMatches=body.apiKey==='sk-placeholder-input-test-not-a-real-key';
+        stats.personaMatches=body.persona==='你是测试口语教练，每次只问一个问题。';
         stats.minimaxMatches=body.minimaxKey==='minimax-placeholder-input-not-real';stats.voice=body.minimaxVoice||'';
         res.statusCode=200;res.setHeader('Content-Type','application/json');res.end(JSON.stringify({testOk:true,serverUrl:'ws://127.0.0.1:7880',participantToken:''}));
       });
