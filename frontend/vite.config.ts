@@ -24,7 +24,7 @@ function regression(): Plugin {
       let text='';req.on('data',chunk=>text+=chunk);req.on('end',()=>{
         const body=JSON.parse(text);stats.count++;stats.deepseekMatches=body.apiKey==='sk-placeholder-input-test-not-a-real-key';
         stats.minimaxMatches=body.minimaxKey==='minimax-placeholder-input-not-real';stats.voice=body.minimaxVoice||'';
-        res.statusCode=502;res.setHeader('Content-Type','application/json');res.end(JSON.stringify({error:'deepseek_key_rejected'}));
+        res.statusCode=200;res.setHeader('Content-Type','application/json');res.end(JSON.stringify({testOk:true,serverUrl:'ws://127.0.0.1:7880',participantToken:''}));
       });
     });
     server.middlewares.use('/__input_regression/voices',(req,res)=>{

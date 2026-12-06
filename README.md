@@ -22,7 +22,10 @@
 - DeepSeek OpenAI 兼容 API，真实模型生成开场问候。
 - MiniMax HTTP SSE 音频流，按句接入 LiveKit TTS StreamAdapter；保留 Mac Tingting 音色可手动切回，不静默回退。
 - MiniMax `/v1/get_voice` 查询全部可用音色，前端分组、筛选、下拉选择和手填 voice_id。
-- 页面显示后端语音检测、识别文本、模型回复、TTS 来源及错误。
+- iOS 通话式全屏主页：中央圆形动态主体、下方滚动字幕、底部圆形开始/挂断按钮；没有卡片和聊天气泡，挂断后字幕仍保留在当前页。
+- 界面参考 [apple-design](https://github.com/emilkowalski/skills) 的响应、克制、系统字体与可访问性原则；按压使用无回弹 spring，尊重减少动画/透明度和高对比度偏好。不是 Apple 官方界面或产品。
+- 独立 `#settings` 设置页：Key、TTS、账户地区、声音查询/筛选/选择、记忆开关；切页不销毁 LiveKit 会话。
+- 用 LiveKit `useTranscriptions` 按 segment 更新实时文字，不把诊断提示冒充聊天记录；连接/模型/TTS 错误独立显示。
 - Key 从实际输入框读取，支持粘贴/自动填充；只有点击开始/查询时才向本机接口发送，不提前空请求。
 
 **双工边界**：WebRTC 支持同时收发，应用允许常开麦和 barge-in。但识别 → 文本 LLM → TTS 仍是分轮流水线，不是原生双音频流模型；Whisper base CPU 识别有延迟，VAD 也可能误切分或误打断。
@@ -63,7 +66,7 @@ npm run dev
 
 在 **运行后端的同一台 Mac 的 Chrome** 打开 `http://127.0.0.1:5173`。请使用这个主机名，不要改成 `localhost`，因为本机接口严格校验 Origin。
 
-填 DeepSeek API Key。声音选择 MiniMax 时填 MiniMax Key、账户地区、模型；点击“查询可用声音”后选自己的克隆声音，再点击“开始通话”并允许麦克风。未激活的快速克隆音色可能尚未出现在查询结果里，可先手填克隆时返回的 voice_id。
+点击右上角“设置”，填 DeepSeek API Key。声音选择 MiniMax 时填 MiniMax Key、账户地区、模型；点击“查询可用声音”后选自己的克隆声音，点“保存并返回通话”。主页面只保留开始/挂断按钮与文字记录，点击“开始通话”并允许麦克风。未激活的快速克隆音色可能尚未出现在查询结果里，可先手填克隆时返回的 voice_id。
 
 模型默认 `deepseek-flash`，TTS 默认 `speech-2.8-turbo`。这些是本次集成实际使用的配置，模型可用性受供应商及账号影响。DeepSeek 可通过 `DEEPSEEK_MODEL` 调整；若使用不兼容思考参数的模型，应同步修改 `backend/src/agent.py`。
 
@@ -87,7 +90,7 @@ VOICE_ALLOWED_ORIGIN=https://your-published-host.example bash start.command
 ## 安全与费用
 
 - DeepSeek/MiniMax Key 不写入后端文件、Git、日志或网页构建。默认仅页面内存和该次会话持有。
-- 可主动勾选 DeepSeek “本标签页记住 Key”，使用未加密 sessionStorage，最多两小时；不建议公用电脑使用。MiniMax Key 当前仅内存，刷新后需重填。
+- 可主动勾选设置中的“本标签页记住 Key”，使用未加密 sessionStorage 保存 DeepSeek/MiniMax Key，最多两小时；不建议公用电脑使用。默认仅内存，设置页保存返回及挂断重拨不清空，刷新后需重填；非敏感音色/地区配置留在标签页会话。
 - 麦克风原始音频由本机 Whisper 识别；识别文本和对话发送至 DeepSeek，助手回复文本发送至所选地区 MiniMax 合成。Key 只发往本机代理及对应供应商。
 - DeepSeek/MiniMax API 用量按你账户计费；模型/音色查询是否收费以供应商当前规则为准，不承诺免费。
 - 仅精确 Origin + Host 校验、单通话和随机短期 token，不是生产级账户鉴权。Origin 不能替代登录；本机其他恶意软件仍可能访问接口。不要对公网开放。
@@ -107,7 +110,7 @@ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 .venv/bin/python src/mac_pipeline_smoke.py
 ```
 
-输入回归占位值：DeepSeek `sk-placeholder-input-test-not-a-real-key`，MiniMax `minimax-placeholder-input-not-real`。回归页能查询模拟音色，选 `test-clone-voice` 后点击开始；`/__input_regression/result` 仅返回布尔结果和模拟 voice_id。此模式 **只在显式开发开关启用**，生产构建不包含模拟行为。
+输入回归占位值：DeepSeek `sk-placeholder-input-test-not-a-real-key`，MiniMax `minimax-placeholder-input-not-real`。到设置页填测试 Key、查询模拟音色并选 `test-clone-voice`，保存后点击开始，主界面显示明确的模拟对话标记并可挂断；`/__input_regression/result` 仅返回布尔结果和模拟 voice_id。此模式 **只在显式开发开关启用**，生产构建不包含模拟行为；模拟按钮验证不等于真实语音通话验收。
 
 现场原版本已由使用者确认通话可用，后续声音查询也确认可用；仓库导出进行了类型/构建及协议单测。自动测试使用合成中文和模型替身，不能代表每个使用者的真实 Key、麦克风、网络、克隆音色与插话体验均已验收。
 
