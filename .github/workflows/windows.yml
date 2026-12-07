@@ -38,5 +38,8 @@ jobs:
       - name: Typecheck and build
         working-directory: frontend
         run: npm run build
+      - name: Direct WebSocket protocol mocks
+        working-directory: frontend
+        run: npm run test:direct
       - name: Source publication scan
         run: uv run --no-project --python 3.12 python scripts/check_publication.py

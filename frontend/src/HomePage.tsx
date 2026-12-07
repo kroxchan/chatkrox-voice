@@ -4,6 +4,8 @@ import { RoomEvent, TokenSource, type DataPacket_Kind, type RemoteParticipant } 
 import { AgentSessionProvider } from '@/components/AgentSessionProvider';
 import { motion, MotionConfig, useReducedMotion } from 'framer-motion';
 import { backendBase, backendHeaders, validateConnection } from './connection';
+import { DirectVoice } from './direct_voice';
+import { wsAddress } from './ws_protocol';
 import './voice-ui.css';
 import './phone-screen.css';
 
@@ -19,9 +21,9 @@ const preferencesStorage = 'livekit-miaoda-voice:settings';
 const lifetime = 2 * 60 * 60 * 1000;
 const groups = { cloned: '我的克隆声音', generated: '文生声音', system: '系统声音' };
 type Voice = { id: string; name: string; kind: keyof typeof groups; description: string };
-type Config = { backend: 'local' | 'remote'; backendUrl: string; accessKey: string; deepseekKey: string; minimaxKey: string; provider: 'mac' | 'minimax'; region: 'cn' | 'global'; model: string; voice: string; persona: string; remember: boolean };
+type Config = { backend: 'local' | 'remote' | 'ws'; wsUrl:string; ttsEngine:'fast'|'minimax'; backendUrl: string; accessKey: string; deepseekKey: string; minimaxKey: string; provider: 'mac' | 'minimax'; region: 'cn' | 'global'; model: string; voice: string; persona: string; remember: boolean };
 type Message = { id: string; role: 'user' | 'assistant'; text: string; time: number; partial?: boolean };
-const defaults: Config = { backend:'local', backendUrl:'', accessKey:'', deepseekKey: '', minimaxKey: '', provider: 'mac', region: 'cn', model: 'speech-2.8-turbo', voice: 'Chinese (Mandarin)_Lyrical_Voice', persona: '', remember: false };
+const defaults: Config = { backend:'local', wsUrl:'', ttsEngine:'fast', backendUrl:'', accessKey:'', deepseekKey: '', minimaxKey: '', provider: 'mac', region: 'cn', model: 'speech-2.8-turbo', voice: 'Chinese (Mandarin)_Lyrical_Voice', persona: '', remember: false };
 
 function readSecret(name: string) {
   try {
@@ -36,13 +38,13 @@ function loadConfig(): Config {
   try { preferences = JSON.parse(sessionStorage.getItem(preferencesStorage) || '{}'); } catch { /* No stored settings. */ }
   const deepseekKey = readSecret(deepseekStorage), minimaxKey = readSecret(minimaxStorage);
   const p = preferences as Partial<Config>;
-  return { ...defaults, backend:p.backend==='remote'?'remote':'local', backendUrl:typeof p.backendUrl==='string'?p.backendUrl:'', accessKey:readSecret(accessStorage), provider: p.backend==='remote'||p.provider === 'minimax' ? 'minimax' : 'mac', region: p.region === 'global' ? 'global' : 'cn',
+  return { ...defaults, backend:p.backend==='ws'?'ws':p.backend==='remote'?'remote':'local', wsUrl:typeof p.wsUrl==='string'?p.wsUrl:'',ttsEngine:p.ttsEngine==='minimax'?'minimax':'fast', backendUrl:typeof p.backendUrl==='string'?p.backendUrl:'', accessKey:readSecret(accessStorage), provider: p.backend==='remote'||p.provider === 'minimax' ? 'minimax' : 'mac', region: p.region === 'global' ? 'global' : 'cn',
     model: ['speech-2.8-turbo','speech-2.8-hd','speech-2.6-turbo','speech-2.6-hd','speech-02-turbo'].includes(p.model || '') ? p.model! : defaults.model,
     voice: typeof p.voice === 'string' ? p.voice : defaults.voice, persona: typeof p.persona === 'string' && p.persona.length <= 4000 ? p.persona : '', deepseekKey, minimaxKey, remember: !!(deepseekKey || minimaxKey || readSecret(accessStorage)) };
 }
 function persist(config: Config) {
   try {
-    sessionStorage.setItem(preferencesStorage, JSON.stringify({ backend:config.backend, backendUrl:config.backendUrl, provider: config.provider, region: config.region, model: config.model, voice: config.voice, persona: config.persona }));
+    sessionStorage.setItem(preferencesStorage, JSON.stringify({ backend:config.backend, wsUrl:config.wsUrl,ttsEngine:config.ttsEngine, backendUrl:config.backendUrl, provider: config.provider, region: config.region, model: config.model, voice: config.voice, persona: config.persona }));
     for (const [name,key] of [[deepseekStorage,config.deepseekKey],[minimaxStorage,config.minimaxKey],[accessStorage,config.accessKey]]) {
       if (config.remember && key) sessionStorage.setItem(name,JSON.stringify({apiKey:key,expiresAt:Date.now()+lifetime}));
       else sessionStorage.removeItem(name);
@@ -55,10 +57,12 @@ function normalizeKey(text: string, provider: string) {
 }
 function validate(config: Config) {
   const connectionError=validateConnection(config);if(connectionError)return connectionError;
+  if(config.backend==='ws'){try{wsAddress(config.wsUrl);}catch{return '请填写完整的 WSS 地址，含后端端口与 /voice 路径。';}}
+  const usesMiniMax=config.backend==='ws'?config.ttsEngine==='minimax':config.provider==='minimax';
   if(config.backend==='remote'&&config.provider!=='minimax')return 'Windows 公网后端请选择 MiniMax。';
   if (!/^sk-[A-Za-z0-9_-]{12,120}$/.test(config.deepseekKey)) return '请先在设置中填写有效格式的 DeepSeek Key。';
-  if (config.provider === 'minimax' && (config.minimaxKey.length < 16 || /\s/.test(config.minimaxKey))) return '请在设置中填写完整的 MiniMax Key。';
-  if (config.provider === 'minimax' && !config.voice.trim()) return '请选择声音，或填写音色 ID。';
+  if (usesMiniMax && (config.minimaxKey.length < 16 || /\s/.test(config.minimaxKey))) return '请在设置中填写完整的 MiniMax Key。';
+  if (usesMiniMax && !config.voice.trim()) return '请选择声音，或填写音色 ID。';
   if (config.persona.length > 4000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(config.persona)) return '角色设定最多 4000 字，不能包含控制字符。';
   return '';
 }
@@ -67,6 +71,10 @@ function errorText(error: unknown) {
   if (error instanceof Error && error.name === 'NotFoundError') return '没有找到可用麦克风，请检查设备。';
   const code = error instanceof Error ? error.message : '';
   const errors: Record<string,string> = {
+    ws_connect_failed:'WSS 连接失败：检查证书信任、后端来源许可及网络。浏览器无法自动跳过证书验证。',
+    ws_ready_timeout:'后端未在规定时间确认通话，请检查模型配置或后端日志。',
+    ws_connection_closed:'后端连接已关闭。',ws_audio_backpressure:'音频积压过多，已停止通话，请检查网络。',audio_format_invalid:'后端音频格式不符合 PCM16 协议。',
+    llm_failed:'模型调用失败，请检查 Key、余额和模型配置。',tts_failed:'语音合成失败，请检查音色或 TTS Key。',stt_failed:'语音识别失败，请检查后端。',
     persona_invalid:'角色设定格式不正确，请检查长度和内容。',
     access_key_rejected:'后端访问口令不正确。',origin_or_host_denied:'后端不允许此页面来源，请检查服务器的 Origin/Host 配置。',
     backend_rate_limit:'后端请求过多，请稍后再试。',agent_unavailable:'语音 Agent 未能连接媒体服务器，请检查后端。',tts_provider_unavailable:'此后端不支持 Mac 音色，请选择 MiniMax。',
@@ -89,13 +97,13 @@ function Icon({ kind }: { kind: 'phone' | 'settings' | 'back' | 'close' }) {
 function Settings({ config, save, cancel, locked, clearKeys }: { config: Config; save:(value:Config)=>void;cancel:()=>void;locked:boolean;clearKeys:()=>void }) {
   const [draft,setDraft]=useState(config);
   const dsInput=useRef<HTMLInputElement>(null), miniInput=useRef<HTMLInputElement>(null), personaInput=useRef<HTMLTextAreaElement>(null);
-  const accessInput=useRef<HTMLInputElement>(null), backendInput=useRef<HTMLInputElement>(null);
+  const accessInput=useRef<HTMLInputElement>(null), backendInput=useRef<HTMLInputElement>(null),wsInput=useRef<HTMLInputElement>(null);
   const [voices,setVoices]=useState<Voice[]>([]),[search,setSearch]=useState(''),[loading,setLoading]=useState(false),[notice,setNotice]=useState('');
   const queryId=useRef(0);
   useEffect(()=>{queryId.current++;setVoices([]);setNotice('');setLoading(false);},[draft.minimaxKey,draft.region,draft.backend,draft.backendUrl,draft.accessKey]);
   useEffect(()=>()=>{queryId.current++;},[]);
   function currentDraft() {
-    return {...draft,backendUrl:(backendInput.current?.value??draft.backendUrl).trim(),accessKey:(accessInput.current?.value??draft.accessKey).trim(),deepseekKey:normalizeKey(dsInput.current?.value ?? draft.deepseekKey,'deepseek'),minimaxKey:normalizeKey(miniInput.current?.value ?? draft.minimaxKey,'minimax'),persona:(personaInput.current?.value ?? draft.persona).trim(),voice:draft.voice.trim()};
+    return {...draft,wsUrl:(wsInput.current?.value??draft.wsUrl).trim(),backendUrl:(backendInput.current?.value??draft.backendUrl).trim(),accessKey:(accessInput.current?.value??draft.accessKey).trim(),deepseekKey:normalizeKey(dsInput.current?.value ?? draft.deepseekKey,'deepseek'),minimaxKey:normalizeKey(miniInput.current?.value ?? draft.minimaxKey,'minimax'),persona:(personaInput.current?.value ?? draft.persona).trim(),voice:draft.voice.trim()};
   }
   async function query() {
     const c=currentDraft();
@@ -128,11 +136,12 @@ function Settings({ config, save, cancel, locked, clearKeys }: { config: Config;
     <header className="settings-intro"><h1>通话设置</h1><p>模型、声音与隐私。保存后直接开始通话。</p></header>
     <form onSubmit={submit}>
       <section className="settings-card"><div className="card-heading"><h2>后端连接</h2></div>
-        <label className="voice-field">运行位置<select value={draft.backend} disabled={locked} onChange={e=>setDraft({...draft,backend:e.target.value as Config['backend'],provider:e.target.value==='remote'?'minimax':draft.provider})}><option value="local">本机 Mac（原模式）</option><option value="remote">远程 Windows / 公网后端</option></select></label>
-        {draft.backend==='remote'&&<><label className="voice-field">后端 HTTPS 地址<input ref={backendInput} defaultValue={draft.backendUrl} disabled={locked} onInput={e=>setDraft({...draft,backendUrl:e.currentTarget.value})} placeholder="https://voice-api.example.com" /></label>
+        <label className="voice-field">运行位置<select value={draft.backend} disabled={locked} onChange={e=>setDraft({...draft,backend:e.target.value as Config['backend'],provider:e.target.value==='remote'?'minimax':draft.provider})}><option value="local">本机 Mac（原模式）</option><option value="remote">远程 LiveKit / 公网后端</option><option value="ws">直连 WebSocket 语音后端</option></select></label>
+        {draft.backend!=='local'&&<><label className="voice-field">后端 HTTPS 地址<input ref={backendInput} defaultValue={draft.backendUrl} disabled={locked} onInput={e=>setDraft({...draft,backendUrl:e.currentTarget.value})} placeholder="https://voice-api.example.com" /></label>
+        {draft.backend==='ws'&&<><label className="voice-field">语音 WSS 地址<input ref={wsInput} defaultValue={draft.wsUrl} onInput={e=>setDraft({...draft,wsUrl:e.currentTarget.value})} disabled={locked} placeholder="wss://你的域名:端口/voice" /></label><p className="field-note">直连模式：麦克风 16k PCM，播放 24k PCM。浏览器必须信任服务证书，后端必须允许此妙搭来源。</p></>}
         <label className="voice-field">后端访问口令<input ref={accessInput} type="password" defaultValue={draft.accessKey} disabled={locked} autoComplete="off" onInput={e=>setDraft({...draft,accessKey:e.currentTarget.value})} placeholder="服务器管理员提供的访问口令" /></label>
         <p className="field-note">地址须指向你信任的后端；它会接收你的模型 Key、音色 Key 与对话音频。访问口令仅限制后端入口，不是 DeepSeek 或 MiniMax Key。</p></>}
-        {draft.backend==='remote'&&<button type="button" className="secondary-action" disabled={locked||loading} onClick={()=>void checkBackend()}>{loading?'正在检查…':'检查后端连接'}</button>}
+        {draft.backend!=='local'&&<button type="button" className="secondary-action" disabled={locked||loading} onClick={()=>void checkBackend()}>{loading?'正在检查…':'检查后端连接'}</button>}
       </section>
       <section className="settings-card"><div className="card-heading"><h2>角色设定</h2><p>Persona · 从下一通电话开始生效</p></div>
         <label className="voice-field">人设与对话方式<textarea ref={personaInput} defaultValue={draft.persona} onInput={e=>setDraft({...draft,persona:e.currentTarget.value})} maxLength={4000} rows={6} disabled={locked} placeholder="例如：你是一位耐心的英语口语教练。每次只问一个问题，先自然回应，再简短纠正用词。语气轻松，不说教。" /></label>
@@ -143,8 +152,8 @@ function Settings({ config, save, cancel, locked, clearKeys }: { config: Config;
         <label className="voice-field">DeepSeek API Key<input ref={dsInput} type="password" defaultValue={draft.deepseekKey} onInput={e=>setDraft({...draft,deepseekKey:e.currentTarget.value})} autoComplete="off" spellCheck={false} disabled={locked} placeholder="填写你的 DeepSeek Key" /></label>
       </section>
       <section className="settings-card"><div className="card-heading"><div><h2>助手声音</h2><p>本机音色或 MiniMax 克隆声音</p></div></div>
-        <label className="voice-field">语音服务<select value={draft.provider} onChange={e=>setDraft({...draft,provider:e.target.value as Config['provider']})} disabled={locked}><option value="mac" disabled={draft.backend==='remote'}>Mac 本机音色</option><option value="minimax">MiniMax 流式 TTS</option></select></label>
-        {draft.provider==='minimax'&&<>
+        {draft.backend==='ws'?<label className="voice-field">语音引擎<select value={draft.ttsEngine} onChange={e=>setDraft({...draft,ttsEngine:e.target.value as Config['ttsEngine']})} disabled={locked}><option value="fast">后端内置音色（MiniMax Key 可留空）</option><option value="minimax">MiniMax 音色</option></select></label>:<label className="voice-field">语音服务<select value={draft.provider} onChange={e=>setDraft({...draft,provider:e.target.value as Config['provider']})} disabled={locked}><option value="mac" disabled={draft.backend==='remote'}>Mac 本机音色</option><option value="minimax">MiniMax 流式 TTS</option></select></label>}
+        {(draft.backend==='ws'||draft.provider==='minimax')&&<>
           <label className="voice-field">MiniMax API Key<input ref={miniInput} type="password" defaultValue={draft.minimaxKey} onInput={e=>setDraft({...draft,minimaxKey:e.currentTarget.value})} autoComplete="off" spellCheck={false} disabled={locked} placeholder="填写你的 MiniMax Key" /></label>
           <div className="field-row"><label className="voice-field">账户地区<select value={draft.region} onChange={e=>setDraft({...draft,region:e.target.value as Config['region']})} disabled={locked}><option value="cn">中国平台</option><option value="global">国际平台</option></select></label>
             <label className="voice-field">TTS 模型<select value={draft.model} onChange={e=>setDraft({...draft,model:e.target.value})} disabled={locked}>{['speech-2.8-turbo','speech-2.8-hd','speech-2.6-turbo','speech-2.6-hd','speech-02-turbo'].map(m=><option key={m}>{m}</option>)}</select></label></div>
@@ -178,7 +187,11 @@ function CallSurface({configRef,armed,config,onSave}: {configRef:RefObject<Confi
   const [pending,setPending]=useState(false),[ending,setEnding]=useState(false),[error,setError]=useState(''),[hint,setHint]=useState('');
   const [messages,setMessages]=useState<Message[]>([]),[duration,setDuration]=useState(0),[mockActive,setMockActive]=useState(false);
   const generation=useRef(0),controller=useRef<AbortController|null>(null),startTime=useRef(0),sessionId=useRef(''),scrollEnd=useRef<HTMLDivElement>(null),clearedStreams=useRef(new Set<string>());
-  const active=session.isConnected||(regression&&mockActive),locked=active||pending||ending;
+  const direct=useRef<DirectVoice|null>(null);
+  const [directActive,setDirectActive]=useState(false),[directState,setDirectState]=useState('listening');
+  const directTurn=useRef(0),directCaptionId=useRef('');
+  useEffect(()=>()=>{direct.current?.stop();},[]);
+  const active=session.isConnected||directActive||(regression&&mockActive),locked=active||pending||ending;
   useEffect(()=>{const change=()=>setPage(location.hash==='#settings'?'settings':'call');window.addEventListener('hashchange',change);return()=>window.removeEventListener('hashchange',change);},[]);
   function navigate(next:'call'|'settings'){location.hash=next==='settings'?'settings':'call';setPage(next);}
   useEffect(()=>{
@@ -215,6 +228,7 @@ function CallSurface({configRef,armed,config,onSave}: {configRef:RefObject<Confi
   },[session.room]);
   async function hangup(){
     generation.current++;controller.current?.abort();armed.current=false;setEnding(true);
+    direct.current?.stop();direct.current=null;setDirectActive(false);directCaptionId.current='';
     try{if(!regression)await session.end();setMockActive(false);setHint('通话已结束，聊天记录保留在本页。');}catch(e){setError(errorText(e));}finally{setPending(false);setEnding(false);}
   }
   async function start(){
@@ -223,7 +237,28 @@ function CallSurface({configRef,armed,config,onSave}: {configRef:RefObject<Confi
     setError('');setHint('');setDuration(0);setPending(true);const id=++generation.current;sessionId.current=String(Date.now());armed.current=true;
     const abort=new AbortController();controller.current=abort;const timeout=setTimeout(()=>abort.abort(),35000);
     try{
-      if(regression){
+      if(configRef.current.backend==='ws'&&!regression){
+        const c=configRef.current;
+        directCaptionId.current='';
+        const voice=new DirectVoice({
+          state:s=>{if(id===generation.current)setDirectState(s);},
+          caption:(role,text,delta)=>{
+            if(id!==generation.current)return;
+            if(role==='user')directCaptionId.current='';
+            const key=delta?(directCaptionId.current||(directCaptionId.current=`${sessionId.current}:assistant:${++directTurn.current}`)):`${sessionId.current}:user:${++directTurn.current}`;
+            setMessages(old=>{
+              const found=old.findIndex(m=>m.id===key);
+              if(found>=0)return old.map((m,i)=>i===found?{...m,text:m.text+text}:m);
+              return [...old,{id:key,role,text,time:Date.now()}];
+            });
+          },
+          notice:()=>{if(id===generation.current)setHint('后端发出提示；若无声音，请点击允许播放声音。');},
+          error:code=>{if(id===generation.current)setError(errorText(new Error(code)));},
+          closed:()=>{if(id===generation.current){setDirectActive(false);setPending(false);setHint('通话已结束。');}}
+        });direct.current=voice;
+        await voice.start(c);
+        if(id===generation.current)setDirectActive(true);else voice.stop();
+      }else if(regression){
         const d=await session.internal.tokenSource.fetch({}) as unknown as {testOk?:boolean};
         if(!d.testOk)throw new Error('UI_REGRESSION_FAILED');
         if(id!==generation.current)return;
@@ -232,10 +267,11 @@ function CallSurface({configRef,armed,config,onSave}: {configRef:RefObject<Confi
         void session.room.startAudio().catch(()=>undefined);
         await session.start({signal:abort.signal,tracks:{microphone:{enabled:true}}});
       }
-    }catch(e){if(id===generation.current){armed.current=false;if(!regression)await session.end().catch(()=>undefined);setError(errorText(e));}}
+    }catch(e){if(id===generation.current){direct.current?.stop();setDirectActive(false);armed.current=false;if(!regression)await session.end().catch(()=>undefined);setError(errorText(e));}}
     finally{clearTimeout(timeout);if(id===generation.current){armed.current=false;setPending(false);}}
   }
-  const state=ending?'正在挂断':pending?'正在接通':active?({listening:'聆听中',thinking:'生成回复',speaking:'回应中',initializing:'正在准备',failed:'连接出现问题'}[agent.state]||'通话中'):duration>0?'通话结束':'未开始';
+  const displayState=config.backend==='ws'?directState:agent.state;
+  const state=ending?'正在挂断':pending?'正在接通':active?({listening:'聆听中',thinking:'生成回复',speaking:'回应中',initializing:'正在准备',failed:'连接出现问题'}[displayState as 'listening'|'thinking'|'speaking'|'initializing'|'failed']||'通话中'):duration>0?'通话结束':'未开始';
   const elapsed=`${String(Math.floor(duration/60)).padStart(2,'0')}:${String(duration%60).padStart(2,'0')}`;
   return <MotionConfig reducedMotion="user"><div className={`voice-app ${page==='call'?'phone-screen':'settings-screen'}`}>
     <header className="voice-nav"><div className="voice-brand"><span>通话</span></div>
@@ -243,7 +279,7 @@ function CallSurface({configRef,armed,config,onSave}: {configRef:RefObject<Confi
     {page==='settings'?<Settings config={config} locked={locked} clearKeys={()=>{onSave({...config,deepseekKey:'',minimaxKey:'',accessKey:'',remember:false});}} cancel={()=>navigate('call')} save={c=>{const persisted=onSave(c);setHint(persisted?'设置已保存。':'设置已保留在内存，浏览器不允许会话存储。');setError('');navigate('call');}} />:
       <motion.main className="call-page" initial={{opacity:0}} animate={{opacity:1}} transition={{duration:.16}}>
         <section className="call-heading"><div className="call-presence"><span role="status">{state}</span>{active&&<span className="call-duration">{elapsed}</span>}</div></section>
-        <div className={`call-visual ${active?'active':''} ${pending?'connecting':''} ${agent.state==='speaking'?'speaking':''} ${agent.state==='thinking'?'thinking':''}`}>
+        <div className={`call-visual ${active?'active':''} ${pending?'connecting':''} ${displayState==='speaking'?'speaking':''} ${displayState==='thinking'?'thinking':''}`}>
           <motion.div className="voice-circle" animate={{scale:active?1:.98}} transition={{type:'spring',bounce:0,duration:.35}} aria-hidden="true">
             <div className="voice-wave"><i></i><i></i><i></i><i></i><i></i></div>
           </motion.div>
@@ -254,7 +290,7 @@ function CallSurface({configRef,armed,config,onSave}: {configRef:RefObject<Confi
         {error&&<p className="call-error" role="alert">{error}<button className="text-button" onClick={()=>navigate('settings')}>检查设置</button></p>}
         <div className="call-dock"><div className="phone-action"><motion.button whileTap={{scale:.91}} transition={{type:'spring',bounce:0,duration:.25}} aria-label={ending?'正在挂断':active||pending?'挂断':'开始通话'} className={`call-button ${active||pending?'hangup':''}`} onClick={()=>void(active||pending?hangup():start())} disabled={ending}><Icon kind="phone" /></motion.button><span className="phone-action-label">{ending?'正在挂断…':active||pending?'挂断':'开始通话'}</span></div>
           {hint&&!active&&<span className="dock-note" role="status">{hint}</span>}
-          {active&&!canPlayAudio&&!regression&&<button className="text-button" onClick={()=>void session.room.startAudio().catch(e=>setError(errorText(e)))}>允许播放声音</button>}
+          {active&&(config.backend==='ws'||!canPlayAudio)&&!regression&&<button className="text-button" onClick={()=>void(config.backend==='ws'?direct.current?.resumeAudio():session.room.startAudio())?.catch(e=>setError(errorText(e)))}>允许播放声音</button>}
         </div>
         {regression&&<p className="regression-banner">界面回归测试 · 模拟对话，不调用麦克风或外部模型</p>}
       </motion.main>}
@@ -266,7 +302,7 @@ export default function HomePage(){
   const [config,setConfig]=useState(loadConfig);const configRef=useRef(config),armed=useRef(false);
   function save(c:Config){configRef.current=c;setConfig(c);return persist(c);}
   const tokenSource=useMemo(()=>TokenSource.literal(async()=>{
-    if(!armed.current)return {serverUrl:'ws://127.0.0.1:7880',participantToken:''};
+    if(!armed.current||configRef.current.backend==='ws')return {serverUrl:'ws://127.0.0.1:7880',participantToken:''};
     const c=configRef.current;
     const body={apiKey:c.deepseekKey,persona:c.persona,ttsProvider:c.provider,...(c.provider==='minimax'?{minimaxKey:c.minimaxKey,minimaxRegion:c.region,minimaxModel:c.model,minimaxVoice:c.voice}:{})};
     const r=await fetch(endpoint(c,'/token'),{method:'POST',headers:backendHeaders(c),credentials:'omit',cache:'no-store',redirect:'error',body:JSON.stringify(body),signal:AbortSignal.timeout(28000)}).catch(()=>{throw new Error('local_backend_unavailable');});

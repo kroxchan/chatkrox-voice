@@ -1,4 +1,4 @@
-export type Connection = { backend: 'local' | 'remote'; backendUrl: string; accessKey: string };
+export type Connection = { backend: 'local' | 'remote' | 'ws'; backendUrl: string; accessKey: string };
 
 export function backendBase(config: Connection): string {
   if (config.backend === 'local') return 'http://127.0.0.1:18787';
@@ -10,7 +10,7 @@ export function backendBase(config: Connection): string {
 }
 
 export function backendHeaders(config: Connection): Record<string,string> {
-  return { 'Content-Type':'application/json', ...(config.backend === 'remote' ? { Authorization:`Bearer ${config.accessKey}` } : {}) };
+  return { 'Content-Type':'application/json', ...(config.backend !== 'local' ? { Authorization:`Bearer ${config.accessKey}` } : {}) };
 }
 
 export function validateConnection(config: Connection): string {

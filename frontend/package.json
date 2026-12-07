@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "typecheck": "tsc -p tsconfig.app.json",
-    "build": "npm run typecheck && vite build"
+    "build": "npm run typecheck && vite build",
+    "test:direct": "node test-direct.mjs"
   },
   "dependencies": {
     "@livekit/components-react": "2.9.24",

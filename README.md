@@ -10,6 +10,10 @@
 
 小范围试点鉴权、限并发与独立房间已实现；不是生产级多租户服务。先确认单通话双向音频和插话，再开放更多并发。
 
+## 直连 WebSocket 后端
+
+新增 [PCM WebSocket 连接模式](docs/direct-websocket.md)：使用者填写自己的 HTTPS/WSS 地址与访问口令，首帧发送角色和AI Key，16k PCM上行、24k PCM下行与增量字幕；可选后端内置音色（MiniMax Key留空）或MiniMax。原LiveKit模式不变。要求可信TLS与后端允许前端Origin；浏览器不能绕过证书。没有硬编码访问口令或私有后端域名。模拟协议测试不代表真人通话已验收。
+
 ## 致谢与来源
 
 感谢 **LiveKit 团队及所有开源贡献者**，他们提供的媒体传输、AgentSession、轮次/打断处理和 React 会话组件，让本项目无需重造 RTC 系统。
