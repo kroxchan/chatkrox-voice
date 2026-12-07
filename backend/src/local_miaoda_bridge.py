@@ -1,7 +1,8 @@
-"""Short-lived loopback-only voice bridge for the Miaoda test page."""
+"""LiveKit voice bridge: legacy Mac loopback and authenticated public mode."""
 import asyncio
 import json
 import os
+import platform
 import re
 import secrets
 from datetime import timedelta
@@ -22,11 +23,8 @@ from persona import normalize_persona, build_instructions, GREETING_INSTRUCTIONS
 from local_voice_test import OfflineSTT
 from minimax_tts import MiniMaxTTS, BASES, MODELS, DEFAULT_VOICE, query_voices
 
-ORIGIN = os.getenv('VOICE_ALLOWED_ORIGIN', 'http://127.0.0.1:5173')
-LISTEN = '127.0.0.1'
-PORT = 18787
-RTC = 'ws://127.0.0.1:7880'
-LIMIT = int(os.getenv('LOCAL_VOICE_LIMIT', '28800'))
+from bridge_config import BridgeConfig
+from bridge_security import make_security
 
 
 async def validate_deepseek(api_key):
@@ -98,6 +96,7 @@ class MacSpeech(tts.ChunkedStream):
 
 
 async def run():
+    config = BridgeConfig.from_env()
     model = WhisperModel(os.getenv('WHISPER_MODEL', 'base'), device='cpu', compute_type='int8', cpu_threads=2, local_files_only=True)
     vad = silero.VAD.load(min_silence_duration=.75)
     key, secret = os.environ['LOCAL_LIVEKIT_KEY'], os.environ['LOCAL_LIVEKIT_SECRET']
@@ -107,21 +106,22 @@ async def run():
 
     def token(name, identity, agent=False):
         g = api.VideoGrants(room_join=True, room=name, can_publish_sources=['microphone'],
-                            can_update_own_metadata=agent)
+                            can_update_own_metadata=agent, can_publish=True, can_subscribe=True, can_publish_data=agent)
         t = api.AccessToken(key, secret).with_identity(identity).with_grants(g).with_ttl(timedelta(minutes=12))
         if agent:
             t.with_kind('agent').with_name('DeepSeek').with_attributes({'lk.agent.state': 'initializing'})
         return t.to_jwt()
 
-    async def serve_call(name, user, deepseek_key, tts_settings=None, persona=''):
+    async def serve_call(name, user, deepseek_key, tts_settings=None, persona='', ready=None):
         room = rtc.Room()
-        recognizer = stt.StreamAdapter(stt=ChineseSTT(model), vad=vad)
+        call_vad = silero.VAD.load(min_silence_duration=.75) if config.max_calls > 1 else vad
+        recognizer = stt.StreamAdapter(stt=ChineseSTT(model), vad=call_vad)
         voice_engine = MiniMaxTTS(**tts_settings) if tts_settings else MacTTS()
         synth = tts.StreamAdapter(tts=voice_engine)
         agent = Agent(instructions=build_instructions(persona), llm=build_llm(deepseek_key))
         conn = asyncio.Event()
         departure = asyncio.Event()
-        session = AgentSession(stt=recognizer, tts=synth, vad=vad, aec_warmup_duration=0,
+        session = AgentSession(stt=recognizer, tts=synth, vad=call_vad, aec_warmup_duration=0,
                                turn_handling={'turn_detection': 'vad', 'interruption': {'mode': 'vad', 'min_duration': .18, 'enabled': True}})
 
         async def report(stage, text):
@@ -183,7 +183,8 @@ async def run():
                 departure.set()
 
         try:
-            await room.connect(RTC, token(name, 'deepseek', True))
+            await room.connect(config.rtc_internal, token(name, 'deepseek', True))
+            if ready is not None and not ready.done(): ready.set_result(True)
             if user in room.remote_participants:
                 conn.set()
             await asyncio.wait_for(conn.wait(), 30)
@@ -193,10 +194,11 @@ async def run():
             await report('tts', f'当前声音：MiniMax / {tts_settings["model"]} / {tts_settings["voice"]}' if tts_settings else '当前声音：Mac 本机 Tingting')
             await report('ready', '语音服务已接通，正在请求 DeepSeek 开场回复')
             session.generate_reply(instructions=GREETING_INSTRUCTIONS, allow_interruptions=True)
-            await asyncio.wait_for(departure.wait(), 3600)
+            await asyncio.wait_for(departure.wait(), config.call_seconds)
         except TimeoutError:
             pass
         finally:
+            if ready is not None and not ready.done(): ready.set_result(False)
             await session.aclose()
             await recognizer.aclose()
             await synth.aclose()
@@ -206,20 +208,16 @@ async def run():
         jobs.discard(task)
         if not task.cancelled() and task.exception():
             print('session error:', type(task.exception()).__name__, flush=True)
-            import traceback
-            traceback.print_exception(task.exception())
 
     def cors():
-        return {'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Methods': 'POST, OPTIONS',
-                'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Private-Network': 'true',
+        return {'Access-Control-Allow-Origin': config.origin, 'Access-Control-Allow-Methods': 'POST, OPTIONS',
+                'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true',
                 'Cache-Control': 'no-store', 'Vary': 'Origin'}
 
     async def issue(request):
-        if request.headers.get('Origin') != ORIGIN or request.host != f'{LISTEN}:{PORT}':
-            return web.Response(status=403)
         if request.method == 'OPTIONS':
             return web.Response(status=204, headers=cors())
-        if issuing.locked() or jobs:
+        if issuing.locked() or len(jobs) >= config.max_calls:
             return web.json_response({'error': 'local_backend_busy'}, status=429, headers=cors())
         async with issuing:
             try:
@@ -234,6 +232,8 @@ async def run():
             except ValueError:
                 return web.json_response({'error':'persona_invalid'},status=400,headers=cors())
             provider = settings.get('ttsProvider', 'mac')
+            if provider == 'mac' and (config.public or platform.system() != 'Darwin'):
+                return web.json_response({'error':'tts_provider_unavailable'},status=400,headers=cors())
             tts_settings = None
             if provider == 'minimax':
                 minimax_key = settings.get('minimaxKey', '')
@@ -241,7 +241,7 @@ async def run():
                 voice = settings.get('minimaxVoice', DEFAULT_VOICE)
                 if not isinstance(minimax_key,str) or not 16 <= len(minimax_key) <= 8192 or any(c.isspace() for c in minimax_key):
                     return web.json_response({'error':'minimax_key_missing'},status=400,headers=cors())
-                if region not in BASES or voice_model not in MODELS or not isinstance(voice,str) or not 1 <= len(voice) <= 200:
+                if not isinstance(region,str) or not isinstance(voice_model,str) or region not in BASES or voice_model not in MODELS or not isinstance(voice,str) or not 1 <= len(voice) <= 200:
                     return web.json_response({'error':'minimax_parameters_invalid'},status=400,headers=cors())
                 tts_settings = {'api_key':minimax_key,'region':region,'model':voice_model,'voice':voice}
             elif provider != 'mac':
@@ -251,16 +251,23 @@ async def run():
                 return web.json_response({'error': failure}, status=502, headers=cors())
             ident = secrets.token_hex(10)
             room_name, user = f'deepseek-{ident}', f'browser-{ident}'
-            job = asyncio.create_task(serve_call(room_name, user, deepseek_key, tts_settings, persona))
+            ready = asyncio.get_running_loop().create_future()
+            job = asyncio.create_task(serve_call(room_name, user, deepseek_key, tts_settings, persona, ready))
             jobs.add(job)
             job.add_done_callback(done)
-            return web.json_response({'server_url': RTC, 'participant_token': token(room_name, user)}, headers=cors())
+            try:
+                connected = await asyncio.wait_for(ready, 10)
+            except TimeoutError:
+                connected = False
+            if not connected:
+                job.cancel()
+                await asyncio.gather(job, return_exceptions=True)
+                return web.json_response({'error':'agent_unavailable'},status=503,headers=cors())
+            return web.json_response({'server_url': config.rtc_public, 'participant_token': token(room_name, user)}, headers=cors())
 
     voice_query_lock = asyncio.Lock()
 
     async def voices(request):
-        if request.headers.get('Origin') != ORIGIN or request.host != f'{LISTEN}:{PORT}':
-            return web.Response(status=403)
         if request.method == 'OPTIONS': return web.Response(status=204,headers=cors())
         if voice_query_lock.locked():
             return web.json_response({'error':'minimax_query_busy'},status=429,headers=cors())
@@ -282,17 +289,27 @@ async def run():
                 return web.json_response({'error':code},status=502,headers=cors())
             return web.json_response({'voices':result},headers=cors())
 
-    app = web.Application(client_max_size=49152)
+    async def health(request):
+        return web.json_response({'ok':True,'mode':'public' if config.public else 'local',
+                                  'ttsProviders':['minimax'] if config.public or platform.system()!='Darwin' else ['mac','minimax'],
+                                  'activeCalls':len(jobs),'maxCalls':config.max_calls})
+
+    app = web.Application(client_max_size=49152, middlewares=[make_security(config)])
+    app.router.add_route('GET', '/health', health)
+    app.router.add_route('OPTIONS', '/health', health)
     app.router.add_route('POST', '/minimax/voices', voices)
     app.router.add_route('OPTIONS', '/minimax/voices', voices)
     app.router.add_route('POST', '/token', issue)
     app.router.add_route('OPTIONS', '/token', issue)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
-    await web.TCPSite(runner, LISTEN, PORT).start()
-    print(f'Local Miaoda voice bridge ready for {LIMIT} seconds', flush=True)
+    await web.TCPSite(runner, config.listen, config.port).start()
+    print('Voice bridge ready; mode:', 'public' if config.public else 'local', flush=True)
     try:
-        await asyncio.sleep(LIMIT)
+        if config.runtime_seconds > 0:
+            await asyncio.sleep(config.runtime_seconds)
+        else:
+            await asyncio.Event().wait()
     finally:
         await runner.cleanup()
         for job in jobs.copy():

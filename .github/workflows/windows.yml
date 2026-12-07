@@ -1,0 +1,42 @@
+name: Windows compatibility
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install locked backend
+        working-directory: backend
+        run: uv sync --frozen --python 3.12
+      - name: Backend unit and handler tests
+        working-directory: backend
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = 'src'
+          & .venv\Scripts\python.exe -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Parse PowerShell setup script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'backend/setup-windows.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw ($errors | Out-String) }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build frontend
+        working-directory: frontend
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Typecheck and build
+        working-directory: frontend
+        run: npm run build
+      - name: Source publication scan
+        run: uv run --no-project --python 3.12 python scripts/check_publication.py

@@ -19,6 +19,8 @@ SKIP = {'.git','node_modules','.venv','dist','__pycache__','.cache'}
 errors=[]
 for path in ROOT.rglob('*'):
     if not path.is_file() or any(part in SKIP for part in path.relative_to(ROOT).parts): continue
+    if path.name.endswith('.private.json') or path.suffix in {'.exe','.dll'}:
+        errors.append(f'{path.relative_to(ROOT)}: private configuration or local executable');continue
     if path.name.startswith('.env') or path.suffix in {'.bin','.onnx','.pem','.key','.zip','.wav','.mp3','.aiff'}:
         errors.append(f'{path.relative_to(ROOT)}: forbidden artifact');continue
     if path.stat().st_size > 2_000_000: errors.append(f'{path.relative_to(ROOT)}: unexpectedly large file')

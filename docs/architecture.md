@@ -39,6 +39,14 @@ flowchart LR
 
 默认允许来源只有 `http://127.0.0.1:5173`；妙搭发布时手动通过 `VOICE_ALLOWED_ORIGIN` 改为自己的 HTTPS 来源。无通配 CORS。前端发布不带原部署应用标识。
 
+## Windows 直接公网模式
+
+`windows_server.py` 监督 LiveKit、Python桥接与Caddy，私有配置生成短期LiveKit协作凭证。接口通过HTTPS代理只开放指定路径；中间件精确校验Origin/Host、公用访问口令与请求预算。公网模式只接受MiniMax，返回配置的公网WSS；不在前端拼接用户任意提供的RTC地址。
+
+每通独立房间/Agent/VAD/TTS/Persona与Key，共享Whisper模型，`max_calls`有界默认1。新连接初始化串行，完成后不阻塞已有通话。没有多租户账户或逐用户配额，不等于可直接大规模公开。
+
+媒体TCP7881和UDP7882直接对客户端可达；HTTPS只能承载接口/信令。此方案不配置穿透，不含TURN/TLS或开机服务。Windows实机/证书/外网音频未验收。见 [Windows指南](windows-public.md)。
+
 ## 测试信号不可混用
 
 收到固定本机问候不能证明 LLM 成功。当前开场生成走 DeepSeek，模型错误/TTS 错误在页面分开显示。协议模拟测试只能证明解析、提交与解码；真人 Chrome、有效 Key、真实音色出声和插话必须单独验收。

@@ -35,6 +35,7 @@ function regression(): Plugin {
         res.end(JSON.stringify({voices:[{id:'test-clone-voice',name:'我的克隆测试音色',kind:'cloned',description:'模拟音色，仅供测试'},{id:'test-system-voice',name:'系统测试女声',kind:'system',description:''}]}));
       });
     });
+    server.middlewares.use('/__input_regression/health',(_req,res)=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true,activeCalls:0,maxCalls:2}));});
     server.middlewares.use('/__input_regression/result',(_req,res)=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify(stats));});
   }};
 }

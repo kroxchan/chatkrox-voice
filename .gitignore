@@ -21,6 +21,11 @@ node_modules/
 dist/
 backend/whisper-base/
 backend/livekit/
+backend/tools/
+backend/.runtime/
+*.private.json
+*.exe
+*.dll
 .cache/
 spark.json
 !docs/spark.example.json
