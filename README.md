@@ -1,5 +1,17 @@
 # LiveKit Miaoda Voice
 
+## 后端启动模式（livekit / ws / both）
+
+默认 **livekit**；**ws** 只启动 PCM WebSocket 链路，不安装/导入 LiveKit SDK、Silero，不启动 LiveKit Server，首次转写才加载 Whisper；**both** 同时提供两条路线，共享模型和通话容量。详见 [模式、依赖、限制与迁移](docs/backend-modes.md)。
+
+- WS + MiniMax：backend 目录执行 `uv sync --frozen --python 3.12`，启动 `python src/local_miaoda_bridge.py --mode ws`。
+- LiveKit：安装加 `--extra livekit`，Mac 启动 `bash start.command livekit`。
+- both：安装加 `--extra livekit`，Mac 启动 `bash start.command both`。
+- 需要 WS 在线内置音色时，安装额外加 `--extra edge`。MiniMax 失败默认不静默换音色。
+- Windows：`setup-windows.ps1 -Mode ws -DownloadTools` 不下载 LiveKit；`start-windows.cmd --mode ws` 不启动 RTC 进程，且不要求 RTC 域名/媒体 IP。其他选择 `--mode livekit` / `--mode both`。
+
+从此前同时挂载 WS 的版本更新时，必须明确选 ws 或 both，否则默认只提供 /token。前端协议兼容，无需妙搭重写页面。
+
 中文通话式语音助手：**浏览器常开麦 → LiveKit → Silero VAD / Whisper → DeepSeek → MiniMax TTS 或 Mac 音色 → 浏览器播放**。支持助手说话时插话截停，支持 MiniMax 系统、克隆和文生音色查询与选择。
 
 > 这是基于开源 LiveKit 的实验性集成项目，不是 LiveKit、DeepSeek、MiniMax 或妙搭官方产品。支持 **原 Mac 本机模式**和新增 **Windows x64 直接公网部署适配**；Windows 实机与公网音频尚待验收。妙搭只托管前端，不承载 Python/WebRTC 服务器。Windows 方案需要真实公网 IP 和媒体端口，不配置 Cloudflare 穿透。
@@ -60,7 +72,7 @@ livekit-server --version
 
 ```bash
 cd backend
-uv sync --python 3.12
+uv sync --frozen --python 3.12 --extra livekit
 .venv/bin/python src/download_model.py
 bash start.command
 ```
@@ -99,15 +111,12 @@ VOICE_ALLOWED_ORIGIN=https://your-published-host.example bash start.command
 
 仅发布前端不会自动成为公共可聊服务：还需要可用后端和网络入口。这份前端由本项目维护，不要求妙搭 AI 重新生成另一套代码。
 
-## 国内网络部署（Cloudflare Tunnel / 樱花 frp / WSS 直连）
+## 网络部署与移动端排障
 
-如果目标用户在国内、源站在家用宽带后面（运营商 CGNAT），WebRTC 的 UDP 媒体基本打不通。
-[`docs/deployment-cn.md`](docs/deployment-cn.md) 记录了三种可行路线的实测延迟、证书与
-Origin 校验细节，以及只在手机上才复现的几个前端问题（采样率重采样、麦克风授权超时、
-播放上下文挂起、构建产物硬编码口令）。
+[`docs/deployment-cn.md`](docs/deployment-cn.md) 区分 LiveKit 媒体连通性和 WS 连通性，说明可信证书、完整 Origin 校验、采样率与移动端播放排障。网络入口由管理员按服务商规则配置；仓库不承诺免费、固定延迟或任何网络都可达，也不自动配置隧道。
 
-配套实现：`backend/src/voice_ws.py`——把音频改走同一条隧道的 WebSocket + 裸 PCM，
-彻底绕开 WebRTC 与 NAT 穿透。浏览器 16 kHz 上行、24 kHz 下行，支持打断与多级 TTS 兜底。
+`backend/src/voice_ws.py` 提供 16 kHz 上行、24 kHz 下行的 PCM WebSocket；支持常开麦、增量字幕和打断回收，仍是 VAD/Whisper/文本 LLM/TTS 分轮流水线。MiniMax 失败默认报错而不换音色。
+
 ## 安全与费用
 
 - DeepSeek/MiniMax Key 不写入后端文件、Git、日志或网页构建。默认仅页面内存和该次会话持有。

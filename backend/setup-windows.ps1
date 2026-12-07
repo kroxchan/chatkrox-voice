@@ -1,4 +1,4 @@
-param([switch]$DownloadTools)
+param([switch]$DownloadTools, [ValidateSet('livekit','ws','both')][string]$Mode = 'livekit')
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $python = Join-Path $root '.venv\Scripts\python.exe'
@@ -12,6 +12,7 @@ if ($DownloadTools) {
         @{ Repo = 'caddyserver/caddy'; Tag = 'v2.11.9'; Zip = 'caddy_2.11.9_windows_amd64.zip'; Checksums = 'caddy_2.11.9_checksums.txt'; Exe = 'caddy.exe' }
     )
     foreach ($item in $items) {
+        if ($Mode -eq 'ws' -and $item.Exe -eq 'livekit-server.exe') { continue }
         $destination = Join-Path $tools $item.Exe
         if (Test-Path $destination) { continue }
         $temporary = Join-Path ([System.IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
@@ -40,6 +41,6 @@ if ($DownloadTools) {
 if ($LASTEXITCODE -ne 0) { throw 'Whisper model download failed.' }
 $config = Join-Path $root 'windows.private.json'
 if (-not (Test-Path $config)) {
-    & $python (Join-Path $root 'src\windows_server.py') --init
+    & $python (Join-Path $root 'src\windows_server.py') --init --mode $Mode
     if ($LASTEXITCODE -ne 0) { throw 'Config initialization failed.' }
 }

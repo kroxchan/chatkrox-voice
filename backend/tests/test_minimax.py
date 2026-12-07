@@ -1,7 +1,7 @@
 import unittest
 from aiohttp import web
-from livekit.agents import APIStatusError
-import minimax_tts as adapter
+from minimax_common import ProviderError
+import minimax_common as adapter
 
 class VoiceProtocolTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -27,13 +27,18 @@ class VoiceProtocolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0]['kind'],'cloned')
 
     async def test_auth_error_no_raw_payload(self):
-        with self.assertRaises(APIStatusError) as caught:
+        with self.assertRaises(ProviderError) as caught:
             await adapter.query_voices('not-a-key')
         self.assertIn('minimax_key_rejected',str(caught.exception))
 
     async def test_audio_hex_and_error(self):
-        self.assertEqual(adapter.packet_audio({'data':{'audio':'0102'},'base_resp':{'status_code':0}}),b'\x01\x02')
+        try:
+            import minimax_tts as livekit_adapter
+            from livekit.agents import APIStatusError
+        except ImportError:
+            self.skipTest('Install livekit extra for streaming adapter test')
+        self.assertEqual(livekit_adapter.packet_audio({'data':{'audio':'0102'},'base_resp':{'status_code':0}}),b'\x01\x02')
         with self.assertRaises(APIStatusError):
-            adapter.packet_audio({'base_resp':{'status_code':1004}})
+            livekit_adapter.packet_audio({'base_resp':{'status_code':1004}})
 
 if __name__=='__main__': unittest.main()

@@ -6,5 +6,5 @@ if not exist ".venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
-".venv\Scripts\python.exe" "src\windows_server.py"
+".venv\Scripts\python.exe" "src\windows_server.py" %*
 if errorlevel 1 pause

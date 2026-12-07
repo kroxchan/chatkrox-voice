@@ -1,5 +1,4 @@
 import unittest
-from livekit.agents import Agent
 from persona import build_instructions, normalize_persona, DEFAULT_PERSONA, GREETING_INSTRUCTIONS
 
 
@@ -8,6 +7,10 @@ class PersonaTests(unittest.TestCase):
         self.assertIn(DEFAULT_PERSONA, build_instructions(' \n'))
 
     def test_persona_is_real_agent_instructions(self):
+        try:
+            from livekit.agents import Agent
+        except ImportError:
+            self.skipTest('Install livekit extra for Agent instruction test')
         text = '你是一位英语口语教练。每次只问一个问题。'
         agent = Agent(instructions=build_instructions(text))
         self.assertIn(text, agent.instructions)

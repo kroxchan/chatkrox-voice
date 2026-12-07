@@ -2,6 +2,10 @@
 
 这份版本提供 Windows 启动适配和公网模式，不等于你的电脑已经部署成功。未在 Windows 实机执行安装或真人通话验收；已做 Python 单测、前端构建和接口安全回归。现有 Mac 本机模式仍保留。
 
+## 模式选择
+
+下文默认 LiveKit 路线。新增 **ws / livekit / both**，详见 [模式迁移](backend-modes.md)。只用 WS 时安装不加 livekit extra，配置不要求 rtc_host/public_ipv4，启动器只启动 Python/Caddy、不检查或占用 RTC 端口；仍需真实可达的 HTTPS/WSS 入口。WS + MiniMax 使用 `uv sync --frozen --python 3.12`；内置在线音色加 `--extra edge`。初始化 `setup-windows.ps1 -Mode ws -DownloadTools`，启动 `start-windows.cmd --mode ws`。前端选“直连 WebSocket”并填写 `/voice` WSS 地址。
+
 ## 前提
 
 - Windows 10/11 x64，建议 4 核、8GB 内存起做单通话测试；并发能力要以 Whisper 实测为准。
@@ -19,7 +23,7 @@ LiveKit 官方要求：信令域名使用可信 CA 的 TLS 证书，ICE/UDP 与 
 ```powershell
 git clone https://github.com/kroxchan/livekit-miaoda-voice.git
 cd livekit-miaoda-voice\backend
-uv sync --python 3.12
+uv sync --frozen --python 3.12 --extra livekit
 .\setup-windows.ps1 -DownloadTools
 ```
 

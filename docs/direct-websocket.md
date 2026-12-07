@@ -1,6 +1,6 @@
 # 直连 WebSocket 语音后端
 
-前端新增 `ws` 连接模式，兼容本文明确描述的 PCM 协议；不是将任意 WebSocket 服务当作 LiveKit。原本机/远程 LiveKit 模式保留。未改动你的已有后端，不提供穿透配置，也不跳过浏览器 TLS 检查。
+前端新增 `ws` 连接模式，兼容本文明确描述的 PCM 协议；不是将任意 WebSocket 服务当作 LiveKit。原本机/远程 LiveKit 模式保留。仓库已提供 `--mode ws` 独立后端，见 [启动方式](backend-modes.md)。不自动修改已有运行服务或网络入口，也不跳过浏览器 TLS 检查。
 
 ## 设置
 
