@@ -24,7 +24,9 @@
 - deepseekKey / minimaxKey: 调用者自己的Key
 - region / model / voice / persona / ttsEngine
 
-收到 `ready` 后才发送音频，不能把 WebSocket open 当作已接通。
+收到 `ready` 后才发送音频，不能把 WebSocket open 当作已接通。`ready` 仅证明后端接受了开始请求，不保证模型 Key 有效或已完成语音识别/合成；真人双向音频需另测。
+
+访问口令轮换后，前端升级会清除旧版本口令的标签页记忆，需在设置填写新口令一次。口令仍不随页面发布。
 
 - 上行：单声道、有符号16位、小端PCM，16000Hz，二进制帧。AudioWorklet采集，带跨块状态的重采样。
 - 下行：单声道PCM16小端，24000Hz，二进制帧。Web Audio按时间排队播放，不把PCM当MP3。

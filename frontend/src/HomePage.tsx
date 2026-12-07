@@ -10,7 +10,7 @@ import './voice-ui.css';
 import './phone-screen.css';
 
 const regression = import.meta.env.DEV && import.meta.env.VOICE_INPUT_REGRESSION;
-const accessStorage = 'livekit-miaoda-voice:access-session';
+const accessStorage = 'livekit-miaoda-voice:access-session-v2';
 function endpoint(config: Config, route: '/token' | '/minimax/voices' | '/health') {
   if(regression)return route === '/token' ? '/__input_regression/token' : route === '/health' ? '/__input_regression/health' : '/__input_regression/voices';
   return backendBase(config) + route;
@@ -34,6 +34,7 @@ function readSecret(name: string) {
   return '';
 }
 function loadConfig(): Config {
+  try {sessionStorage.removeItem('livekit-miaoda-voice:access-session');}catch{/* Storage unavailable. */}
   let preferences = {};
   try { preferences = JSON.parse(sessionStorage.getItem(preferencesStorage) || '{}'); } catch { /* No stored settings. */ }
   const deepseekKey = readSecret(deepseekStorage), minimaxKey = readSecret(minimaxStorage);
