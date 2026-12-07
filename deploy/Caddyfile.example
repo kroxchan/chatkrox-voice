@@ -1,0 +1,39 @@
+# Example: TLS termination in front of the voice bridge when the public entry is a
+# raw-TCP tunnel (Sakura frp etc.) that cannot carry plain HTTP.
+{
+	admin off
+	auto_https disable_redirects
+}
+
+# Public hostname with a real CA certificate (see docs/deployment-cn.md).
+{{DOMAIN}}:8088 {
+	tls {{CERT_DIR}}/{{DOMAIN}}.crt {{CERT_DIR}}/{{DOMAIN}}.key
+
+	@api path /voice /token /health /minimax/*
+	handle @api {
+		reverse_proxy 127.0.0.1:18787
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8089
+	}
+}
+
+# Self-signed aliases for local/desktop use (do NOT mix a bare ":8088" into the
+# block above: SNI matching breaks and TLS handshakes start failing).
+{{LOCAL_HOST}}:8088 {
+	tls internal
+
+	@api2 path /voice /token /health /minimax/*
+	handle @api2 {
+		reverse_proxy 127.0.0.1:18787
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8089
+	}
+}
+
+# Dedicated API endpoint for third-party frontends.
+{{DOMAIN}}:8443 {
+	tls {{CERT_DIR}}/{{DOMAIN}}.crt {{CERT_DIR}}/{{DOMAIN}}.key
+	reverse_proxy 127.0.0.1:18787
+}
