@@ -73,6 +73,8 @@ windows.private.json 的 `transport` 用于不带 CLI 参数时；CLI 覆盖它�
 
 ## 验证与上线
 
-完整依赖环境运行 `PYTHONPATH=src python -m unittest discover -s tests -v`。CI 分开测试 WS 基础依赖和 LiveKit 依赖；没有 extra 的 WS 测试跳过 RTC 专用测试，并检查干净进程没有导入 LiveKit 或 Whisper。
+完整依赖环境运行 `PYTHONPATH=src python -m unittest discover -s tests -v`。本次在云端分别验证了完整依赖与 WS 基础依赖；没有 extra 的 WS 测试跳过 RTC 专用测试，并检查干净进程没有导入 LiveKit 或 Whisper。
+
+远端当前保留原 Actions 工作流：它只安装基础依赖，因此 RTC 专用测试会跳过。双依赖 CI 的扩展配置已在交付补丁中，但用于本次上传的 token 没有 workflow scope，未修改线上 workflow。不能把原 CI 通过视作 Windows 完整 LiveKit 路线已验收。
 
 更新运行机前备份非公开配置。不要把本地 windows.private.json、模型目录、音频和缓存提交。前端协议字段未改变，不需要妙搭重新生成或发布页面；只是配置后端使用 WS 模式。真实 Windows/TLS/音色仍需由设备使用者验收。
