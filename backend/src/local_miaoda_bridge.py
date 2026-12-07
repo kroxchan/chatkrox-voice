@@ -5,6 +5,7 @@ import os
 import platform
 import re
 import secrets
+import time
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,9 +28,27 @@ from bridge_config import BridgeConfig
 from bridge_security import make_security
 
 
+_deepseek_cache = {}
+
+
 async def validate_deepseek(api_key):
+    # Cache the verdict for two minutes so repeated dial attempts do not pay the
+    # extra round trip (and so a slow DeepSeek edge cannot stall the whole join).
+    now = time.monotonic()
+    cached = _deepseek_cache.get(api_key)
+    if cached and cached[1] > now:
+        return cached[0]
+    verdict = await _validate_deepseek_uncached(api_key)
+    _deepseek_cache[api_key] = (verdict, now + 120)
+    if len(_deepseek_cache) > 32:
+        for key in list(_deepseek_cache)[:-16]:
+            _deepseek_cache.pop(key, None)
+    return verdict
+
+
+async def _validate_deepseek_uncached(api_key):
     try:
-        async with ClientSession(timeout=ClientTimeout(total=12)) as client:
+        async with ClientSession(timeout=ClientTimeout(total=8)) as client:
             async with client.get('https://api.deepseek.com/models',
                                   headers={'Authorization': f'Bearer {api_key}'}) as response:
                 if response.status == 401: return 'deepseek_key_rejected'
@@ -215,9 +234,11 @@ async def run():
                 'Cache-Control': 'no-store', 'Vary': 'Origin'}
 
     async def issue(request):
+        started = time.monotonic()
         if request.method == 'OPTIONS':
             return web.Response(status=204, headers=cors())
         if issuing.locked() or len(jobs) >= config.max_calls:
+            print(f'/token rejected busy (jobs={len(jobs)})', flush=True)
             return web.json_response({'error': 'local_backend_busy'}, status=429, headers=cors())
         async with issuing:
             try:
@@ -256,13 +277,15 @@ async def run():
             jobs.add(job)
             job.add_done_callback(done)
             try:
-                connected = await asyncio.wait_for(ready, 10)
+                connected = await asyncio.wait_for(ready, 20)
             except TimeoutError:
                 connected = False
             if not connected:
                 job.cancel()
                 await asyncio.gather(job, return_exceptions=True)
+                print(f'/token agent_unavailable after {time.monotonic()-started:.1f}s', flush=True)
                 return web.json_response({'error':'agent_unavailable'},status=503,headers=cors())
+            print(f'/token ok room={room_name} agent_ready={time.monotonic()-started:.1f}s', flush=True)
             return web.json_response({'server_url': config.rtc_public, 'participant_token': token(room_name, user)}, headers=cors())
 
     voice_query_lock = asyncio.Lock()
@@ -295,6 +318,9 @@ async def run():
                                   'activeCalls':len(jobs),'maxCalls':config.max_calls})
 
     app = web.Application(client_max_size=49152, middlewares=[make_security(config)])
+    app['voice_config'] = config
+    from voice_ws import voice_handler
+    app.router.add_route('GET', '/voice', voice_handler)
     app.router.add_route('GET', '/health', health)
     app.router.add_route('OPTIONS', '/health', health)
     app.router.add_route('POST', '/minimax/voices', voices)
