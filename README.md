@@ -99,6 +99,15 @@ VOICE_ALLOWED_ORIGIN=https://your-published-host.example bash start.command
 
 仅发布前端不会自动成为公共可聊服务：还需要可用后端和网络入口。这份前端由本项目维护，不要求妙搭 AI 重新生成另一套代码。
 
+## 国内网络部署（Cloudflare Tunnel / 樱花 frp / WSS 直连）
+
+如果目标用户在国内、源站在家用宽带后面（运营商 CGNAT），WebRTC 的 UDP 媒体基本打不通。
+[`docs/deployment-cn.md`](docs/deployment-cn.md) 记录了三种可行路线的实测延迟、证书与
+Origin 校验细节，以及只在手机上才复现的几个前端问题（采样率重采样、麦克风授权超时、
+播放上下文挂起、构建产物硬编码口令）。
+
+配套实现：`backend/src/voice_ws.py`——把音频改走同一条隧道的 WebSocket + 裸 PCM，
+彻底绕开 WebRTC 与 NAT 穿透。浏览器 16 kHz 上行、24 kHz 下行，支持打断与多级 TTS 兜底。
 ## 安全与费用
 
 - DeepSeek/MiniMax Key 不写入后端文件、Git、日志或网页构建。默认仅页面内存和该次会话持有。
