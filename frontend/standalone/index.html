@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#0b0b0c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>语音通话</title>
+<style>
+  :root { color-scheme: dark; --bg:#0b0b0c; --fg:#f2f2f2; --dim:#8a8a92; --line:#26262b; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body { display:flex; flex-direction:column; background:var(--bg); color:var(--fg); overflow:hidden;
+         font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  header { flex:0 0 auto; display:flex; align-items:center; justify-content:space-between;
+           padding:calc(env(safe-area-inset-top) + 14px) 18px 10px; font-size:14px; color:var(--dim); }
+  header button { background:none; border:1px solid var(--line); color:var(--dim); border-radius:999px;
+                  padding:6px 13px; font-size:13px; touch-action:manipulation; }
+  #banner { display:none; flex:0 0 auto; margin:0 14px 8px; padding:9px 12px; border-radius:10px;
+            background:#3a1d1d; color:#ffb4b4; font-size:13px; line-height:1.4; }
+  #banner.show { display:block; }
+  #captions { flex:1 1 auto; overflow-y:auto; padding:4px 18px 12px; display:flex; flex-direction:column; gap:12px;
+              -webkit-overflow-scrolling:touch; }
+  #empty { color:#4c4c54; font-size:15px; text-align:center; margin-top:36px; }
+  .line { font-size:16px; line-height:1.55; word-break:break-word; }
+  .line.user { color:var(--dim); }
+  .line.assistant { color:var(--fg); }
+  .line .who { display:block; font-size:11px; color:#5c5c64; margin-bottom:2px; letter-spacing:.08em; }
+  footer { flex:0 0 auto; padding:8px 18px calc(env(safe-area-inset-bottom) + 18px);
+           display:flex; flex-direction:column; align-items:center; gap:10px; }
+  #ring { width:132px; height:132px; border-radius:50%; border:1px solid #2c2c32; display:grid; place-items:center;
+          transition:border-color .2s, box-shadow .2s; }
+  #ring.live { border-color:#4d4d56; }
+  #ring.thinking { border-color:#6f6f7a; box-shadow:0 0 0 10px rgba(255,255,255,.03); }
+  #ring.speaking { border-color:#9a9aa6; box-shadow:0 0 0 16px rgba(255,255,255,.05); }
+  #bars { display:flex; gap:4px; align-items:center; height:38px; }
+  #bars i { width:3px; height:7px; border-radius:2px; background:#3c3c44; }
+  #ring.live #bars i, #ring.thinking #bars i, #ring.speaking #bars i { background:#9a9aa6; }
+  #state { font-size:14px; color:var(--dim); min-height:20px; letter-spacing:.05em; }
+  #call { width:100%; max-width:420px; height:54px; border-radius:999px; border:none; background:var(--fg); color:#0b0b0c;
+          font-size:16px; font-weight:600; touch-action:manipulation; }
+  #call.hangup { background:#2a2a30; color:var(--fg); }
+  #call:disabled { opacity:.55; }
+  #sheet { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:flex-end; z-index:20; }
+  #sheet.show { display:flex; }
+  #panel { width:100%; background:#141416; border-radius:18px 18px 0 0; padding:18px 18px calc(env(safe-area-inset-bottom) + 18px);
+           display:flex; flex-direction:column; gap:8px; max-height:88vh; overflow-y:auto; }
+  #panel h2 { margin:0 0 4px; font-size:15px; font-weight:600; color:var(--fg); }
+  #panel label { font-size:12px; color:var(--dim); margin-top:6px; }
+  #panel textarea { width:100%; min-height:104px; flex:none; padding:12px 13px; border-radius:11px; border:1px solid var(--line);
+                     background:#1c1c1f; color:var(--fg); font-size:15px; line-height:1.5; font-family:inherit; resize:vertical; }
+  #panel input, #panel select { width:100%; padding:12px 13px; border-radius:11px; border:1px solid var(--line);
+                                background:#1c1c1f; color:var(--fg); font-size:15px; }
+  #panel .row { display:flex; gap:10px; margin-top:12px; }
+  #panel .row button { flex:1; padding:12px; border-radius:11px; border:none; font-size:15px; touch-action:manipulation; }
+  #panelClose { background:#26262b; color:var(--fg); }
+  #panelSave { background:var(--fg); color:#0b0b0c; font-weight:600; }
+  .hint { font-size:12px; color:#6a6a72; line-height:1.5; }
+</style>
+</head>
+<body>
+<header><span>语音通话</span><button id="openSheet">设置</button></header>
+<div id="banner"></div>
+<div id="captions"><div id="empty">点下面按钮开始，然后直接说话。</div></div>
+<footer>
+  <div id="ring"><div id="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+  <div id="state">未开始</div>
+  <button id="unlock" type="button" style="display:none;max-width:420px;width:100%;padding:10px;border-radius:999px;border:1px solid #2a2a2e;background:#1c1c1f;color:#f2f2f2;font-size:14px;">听不到声音？点这里开启播放</button>
+  <button id="call">开始通话</button>
+</footer>
+
+<div id="sheet">
+  <div id="panel">
+    <h2>设置</h2>
+    <label>后端访问口令</label>
+    <input id="access" type="password" placeholder="48 位访问口令" autocomplete="off">
+    <label>DeepSeek Key（必填）</label>
+    <input id="ds" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+    <label>MiniMax Key（可选，留空用内置中文音色）</label>
+    <input id="mm" type="password" placeholder="可选" autocomplete="off" spellcheck="false">
+    <label>语音引擎</label>
+    <select id="engine"><option value="fast">内置音色 · 响应更快</option><option value="minimax">MiniMax 音色 · 更像真人</option></select>
+    <label>角色设定（Persona）</label>
+    <textarea id="persona" rows="4" maxlength="4000" placeholder="例如：你是一位耐心的英语口语教练，每次只问一个问题。"></textarea>
+    <label>音色 ID</label>
+    <input id="voice" placeholder="Chinese (Mandarin)_Lyrical_Voice">
+    <button id="query" type="button" style="margin-top:8px;padding:11px;border-radius:11px;border:1px solid #2a2a2e;background:#1c1c1f;color:#f2f2f2;font-size:14px;">查询可用声音</button>
+    <select id="voiceList" style="margin-top:8px;display:none"></select>
+    <label>模型</label>
+    <input id="model" value="deepseek-flash">
+    <p class="hint">Key 保存在本设备的 localStorage，关闭标签页、重启浏览器都不用重填。公用电脑用完请点下面的「清除本机保存的 Key」。</p>
+    <div class="row"><button id="panelClose" type="button">取消</button><button id="panelSave" type="button">保存</button></div>
+    <button id="forget" type="button" style="margin-top:14px;padding:11px;border-radius:11px;border:1px solid #3a1d1d;background:none;color:#ffb4b4;font-size:14px;">清除本机保存的 Key</button>
+  </div>
+</div>
+
+<script>
+const ACCESS = localStorage.getItem('voice-ws:access') || '';
+const K = { ds: 'voice-ws:deepseek', mm: 'voice-ws:minimax', voice: 'voice-ws:voice', model: 'voice-ws:model', engine: 'voice-ws:engine', persona: 'voice-ws:persona' };
+const $ = (id) => document.getElementById(id);
+let ws = null, micCtx = null, playCtx = null, processor = null, stream = null;
+let playing = false, nextPlayTime = 0, sources = [];
+let interruptMs = 0;
+
+function banner(text, error) {
+  const el = $('banner');
+  if (!text) { el.classList.remove('show'); el.textContent = ''; return; }
+  el.textContent = text;
+  el.classList.toggle('show', true);
+  el.style.background = error ? '#3a1d1d' : '#1d2a22';
+  el.style.color = error ? '#ffb4b4' : '#a8e0b8';
+  clearTimeout(banner._t);
+  if (!error) banner._t = setTimeout(() => banner(''), 3500);
+}
+function setState(text, mode) {
+  $('state').textContent = text;
+  $('ring').className = mode || '';
+}
+function addLine(role, text, streaming) {
+  $('empty')?.remove();
+  const div = document.createElement('div');
+  div.className = 'line ' + role;
+  const who = document.createElement('span');
+  who.className = 'who';
+  who.textContent = role === 'user' ? '你' : '助手';
+  const body = document.createElement('span');
+  body.textContent = text;
+  div.append(who, body);
+  div.dataset.streaming = streaming ? '1' : '0';
+  $('captions').appendChild(div);
+  $('captions').scrollTop = $('captions').scrollHeight;
+  return div;
+}
+function resampleTo16k(input, fromRate) {
+  if (!fromRate || fromRate === 16000) return input;
+  const ratio = fromRate / 16000;
+  const outLen = Math.max(1, Math.floor(input.length / ratio));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const a = input[idx] || 0;
+    const b = input[idx + 1] === undefined ? a : input[idx + 1];
+    out[i] = a + (b - a) * frac;
+  }
+  return out;
+}
+function toInt16(input) {
+  const out = new Int16Array(input.length);
+  for (let i = 0; i < input.length; i++) {
+    const s = input[i] < -1 ? -1 : input[i] > 1 ? 1 : input[i];
+    out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  return out;
+}
+function levelOf(input) {
+  let sum = 0;
+  for (let i = 0; i < input.length; i += 4) sum += input[i] * input[i];
+  return Math.sqrt(sum / (input.length / 4));
+}
+function stopPlayback() {
+  sources.forEach((s) => { try { s.stop(); } catch (e) {} });
+  sources = [];
+  playing = false;
+  nextPlayTime = 0;
+}
+function enqueuePcm(arrayBuffer) {
+  if (!playCtx) return;
+  if (playCtx.state === 'suspended') { playCtx.resume().catch(() => {}); }
+  const samples = new Int16Array(arrayBuffer);
+  if (!samples.length) return;
+  const audio = playCtx.createBuffer(1, samples.length, 24000);
+  const channel = audio.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;
+  const src = playCtx.createBufferSource();
+  src.buffer = audio;
+  src.connect(playCtx.destination);
+  const now = playCtx.currentTime;
+  if (!playing || nextPlayTime < now) nextPlayTime = now + 0.25;
+  src.start(nextPlayTime);
+  nextPlayTime += audio.duration;
+  playing = true;
+  sources.push(src);
+  src.onended = () => {
+    sources = sources.filter((s) => s !== src);
+    if (!sources.length) { playing = false; setState('聆听中', 'live'); }
+  };
+}
+
+function loadSettings() {
+  $('access').value = localStorage.getItem('voice-ws:access') || '';
+  $('ds').value = localStorage.getItem(K.ds) || '';
+  $('mm').value = localStorage.getItem(K.mm) || '';
+  $('voice').value = localStorage.getItem(K.voice) || 'Chinese (Mandarin)_Lyrical_Voice';
+  $('model').value = localStorage.getItem(K.model) || 'deepseek-flash';
+  $('engine').value = localStorage.getItem(K.engine) || 'fast';
+  $('persona').value = localStorage.getItem(K.persona) || '';
+}
+$('openSheet').onclick = () => $('sheet').classList.add('show');
+$('panelClose').onclick = () => $('sheet').classList.remove('show');
+$('panelSave').onclick = () => {
+  localStorage.setItem('voice-ws:access', $('access').value.trim());
+  localStorage.setItem(K.ds, $('ds').value.trim());
+  localStorage.setItem(K.mm, $('mm').value.trim());
+  localStorage.setItem(K.voice, $('voice').value.trim() || 'Chinese (Mandarin)_Lyrical_Voice');
+  localStorage.setItem(K.model, $('model').value.trim() || 'deepseek-flash');
+  localStorage.setItem(K.engine, $('engine').value || 'fast');
+  localStorage.setItem(K.persona, ($('persona').value || '').slice(0, 4000));
+  $('sheet').classList.remove('show');
+  banner('设置已保存。');
+};
+
+$('query').onclick = async () => {
+  const key = (($('mm').value || sessionStorage.getItem(K.mm) || '') + '').trim();
+  if (key.length < 16) { banner('先填写 MiniMax Key 再查询。', true); return; }
+  $('query').disabled = true;
+  $('query').textContent = '查询中…';
+  try {
+    const res = await fetch('/minimax/voices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + ACCESS },
+      body: JSON.stringify({ minimaxKey: key, minimaxRegion: 'cn' })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    const voices = data.voices || [];
+    const list = $('voiceList');
+    list.innerHTML = '';
+    voices.forEach((v) => {
+      const opt = document.createElement('option');
+      opt.value = v.id;
+      opt.textContent = v.name && v.name !== v.id ? v.name + ' · ' + v.id : v.id;
+      list.appendChild(opt);
+    });
+    list.style.display = voices.length ? 'block' : 'none';
+    list.onchange = () => { $('voice').value = list.value; };
+    banner('拿到 ' + voices.length + ' 个音色，选一个再保存。');
+  } catch (err) {
+    banner('查询失败：' + (err.message || '未知错误'), true);
+  } finally {
+    $('query').disabled = false;
+    $('query').textContent = '查询可用声音';
+  }
+};
+
+async function startCall() {
+  const accessKey = (localStorage.getItem('voice-ws:access') || '').trim();
+  if (accessKey.length < 32) { $('sheet').classList.add('show'); banner('请先填写后端访问口令。', true); return; }
+  const dsKey = (localStorage.getItem(K.ds) || '').trim();
+  if (!/^sk-[A-Za-z0-9_-]{12,120}$/.test(dsKey)) {
+    $('sheet').classList.add('show');
+    banner('请先填写 DeepSeek Key。', true);
+    return;
+  }
+  $('call').disabled = true;
+  setState('正在请求麦克风…');
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  } catch (err) {
+    $('call').disabled = false;
+    setState('未开始');
+    banner('麦克风不可用：' + (err.name || err.message) + '。请点地址栏图标允许后重试。', true);
+    return;
+  }
+  const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  ws = new WebSocket(scheme + location.host + '/voice');
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => ws.send(JSON.stringify({
+    type: 'start', access: accessKey, deepseekKey: dsKey,
+    minimaxKey: (localStorage.getItem(K.mm) || '').trim(),
+    region: 'cn', model: 'speech-2.8-turbo',
+    deepseekModel: (localStorage.getItem(K.model) || 'deepseek-flash'),
+    ttsEngine: (localStorage.getItem(K.engine) || 'fast'),
+    voice: localStorage.getItem(K.voice) || 'Chinese (Mandarin)_Lyrical_Voice',
+    persona: (localStorage.getItem(K.persona) || '').slice(0, 4000)
+  }));
+  ws.onmessage = (event) => {
+    if (typeof event.data === 'string') {
+      let msg; try { msg = JSON.parse(event.data); } catch (e) { return; }
+      if (msg.type === 'ready') { banner('已连接，直接说话就行。'); }
+      else if (msg.type === 'state') {
+        if (msg.state === 'listening') { if (!playing) setState('聆听中', 'live'); }
+        else if (msg.state === 'thinking') setState('思考中', 'thinking');
+        else if (msg.state === 'speaking') setState('回应中', 'speaking');
+      }
+      else if (msg.type === 'final') addLine('user', msg.text, false);
+      else if (msg.type === 'assistant_delta') {
+        const last = $('captions').lastElementChild;
+        if (last && last.dataset.streaming === '1') last.lastChild.textContent += msg.text;
+        else addLine('assistant', msg.text, true);
+        $('captions').scrollTop = $('captions').scrollHeight;
+      }
+      else if (msg.type === 'notice') banner(msg.text);
+      else if (msg.type === 'error') {
+        const map = {
+          deepseek_key_rejected: 'DeepSeek Key 无效',
+          access_key_rejected: '后端口令不匹配',
+          llm_failed: '模型调用失败',
+          tts_failed: '语音合成失败',
+          stt_failed: '语音识别失败'
+        };
+        banner((map[msg.code] || msg.code || '出错了') + (msg.detail ? '：' + msg.detail : ''), true);
+        setState('聆听中', 'live');
+      }
+    } else if (event.data instanceof ArrayBuffer) {
+      enqueuePcm(event.data);
+    }
+  };
+  ws.onclose = () => { if ($('call').classList.contains('hangup')) hangup(); };
+  ws.onerror = () => { if (ws && ws.readyState !== 1) banner('连接语音服务失败：' + location.host + '（检查网络或证书）', true); };
+
+  micCtx = new AudioContext({ sampleRate: 16000 });
+  const source = micCtx.createMediaStreamSource(stream);
+  processor = micCtx.createScriptProcessor(2048, 1, 1);
+  processor.onaudioprocess = (event) => {
+    const input = event.inputBuffer.getChannelData(0);
+    const level = levelOf(input);
+    if (playing && level > 0.055) {
+      interruptMs += 128;
+      if (interruptMs >= 480) {
+        interruptMs = 0;
+        stopPlayback();
+        if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'interrupt' }));
+        setState('聆听中', 'live');
+      }
+    } else if (!playing || level <= 0.03) {
+      interruptMs = 0;
+    }
+    if (ws && ws.readyState === 1) ws.send(toInt16(resampleTo16k(input, micCtx.sampleRate)));
+  };
+  source.connect(processor);
+  processor.connect(micCtx.destination);
+  playCtx = new AudioContext({ sampleRate: 24000 });
+  $('call').textContent = '挂断';
+  $('call').classList.add('hangup');
+  $('call').disabled = false;
+  setState('聆听中', 'live');
+  $('unlock').style.display = 'block';
+}
+
+function hangup() {
+  if (ws) { try { ws.close(); } catch (e) {} ws = null; }
+  if (processor) { try { processor.disconnect(); } catch (e) {} processor = null; }
+  if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+  if (micCtx) { try { micCtx.close(); } catch (e) {} micCtx = null; }
+  stopPlayback();
+  if (playCtx) { try { playCtx.close(); } catch (e) {} playCtx = null; }
+  $('call').textContent = '开始通话';
+  const _u = $('unlock'); if (_u) _u.style.display = 'none';
+  $('call').classList.remove('hangup');
+  setState('未开始');
+}
+$('call').onclick = () => {
+  if ($('call').classList.contains('hangup')) hangup();
+  else startCall();
+};
+const _forget = $('forget');
+if (_forget) { _forget.onclick = () => { [K.ds, K.mm, K.voice, K.model, K.engine, K.persona, 'voice-ws:access'].forEach((key) => localStorage.removeItem(key)); loadSettings(); banner('已清除本机保存的 Key'); }; }
+const _unlock = $('unlock');
+if (_unlock) { _unlock.onclick = async () => { try { if (playCtx) { await playCtx.resume(); } } catch (e) {} banner('已尝试恢复播放，请再听一次'); }; }
+loadSettings();
+if (!localStorage.getItem(K.ds)) $('sheet').classList.add('show');
+</script>
+</body>
+</html>
