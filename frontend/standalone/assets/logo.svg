@@ -1,19 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1" width="512" height="512" role="img" aria-label="chatkrox">
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1a1a20"/>
-      <stop offset="1" stop-color="#09090b"/>
+      <stop offset="0" stop-color="#18181c"/>
+      <stop offset="1" stop-color="#070708"/>
     </linearGradient>
-    <linearGradient id="mark" x1="0.15" y1="0.15" x2="0.85" y2="0.9">
-      <stop offset="0" stop-color="#ecfeff"/>
-      <stop offset="0.55" stop-color="#34d399"/>
-      <stop offset="1" stop-color="#22d3ee"/>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d6dcde"/>
     </linearGradient>
-    <mask id="cut">
-      <circle cx="0.5" cy="0.5" r="0.3100" fill="white"/>
-      <rect x="0.3490" y="0.4425" width="0.0620" height="0.1150" rx="0.0310" fill="black"/><rect x="0.4690" y="0.4000" width="0.0620" height="0.2000" rx="0.0310" fill="black"/><rect x="0.5890" y="0.4425" width="0.0620" height="0.1150" rx="0.0310" fill="black"/>
+    <mask id="crescent">
+      <circle cx="0.5" cy="0.5" r="0.33" fill="white"/>
+      <circle cx="0.830" cy="0.5" r="0.33" fill="black"/>
     </mask>
   </defs>
   <rect width="1" height="1" rx="0.235" fill="url(#tile)"/>
-  <rect width="1" height="1" fill="url(#mark)" mask="url(#cut)"/>
+  <rect width="1" height="1" fill="url(#ink)" mask="url(#crescent)"/>
 </svg>
