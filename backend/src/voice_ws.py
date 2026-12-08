@@ -126,8 +126,10 @@ async def tts_edge(text, emotion=None):
     return decode_to_pcm(bytes(raw))
 
 
-EMOTION_RE = re.compile(r'\[emo:(happy|sad|angry|surprised|calm|fearful)\]\s*')
+EMOTION_RE = re.compile(r'\[(?:emo:)?(happy|sad|angry|surprised|calm|fearful)\]\s*')
 PAUSE_RE = re.compile(r'<#\d+(?:\.\d+)?#>')
+ANY_TAG_RE = re.compile(r'\[[A-Za-z:]{1,20}\]\s*')
+PROSODY_NAMES = ('laughs', 'chuckle', 'coughs', 'clear-throat', 'groans', 'breath', 'pant', 'inhale', 'exhale', 'gasps', 'sniffs', 'sighs', 'snorts', 'burps', 'lip-smacking', 'humming', 'hissing', 'emm', 'sneezes')
 PROSODY_RE = re.compile(r'\((?:laughs|chuckle|coughs|clear-throat|groans|breath|pant|inhale|exhale|gasps|sniffs|sighs|snorts|burps|lip-smacking|humming|hissing|emm|sneezes)\)')
 EDGE_EMOTION = {
     'happy': ('+10%', '+2Hz'),
@@ -140,14 +142,23 @@ EDGE_EMOTION = {
 
 
 def take_emotion(sentence: str):
-    match = EMOTION_RE.match(sentence.strip())
+    """Split the leading emotion tag; normalise bare [emm]-style tags for TTS."""
+    text = sentence.strip()
+    emotion = None
+    match = EMOTION_RE.match(text)
     if match:
-        return match.group(1), sentence.strip()[match.end():]
-    return None, sentence.strip()
+        emotion, text = match.group(1), text[match.end():]
+    # The model often writes [emm] / [laughs] in square brackets, but MiniMax
+    # only performs the round-bracket form, so rewrite those before stripping.
+    def _rewrite(mark):
+        name = mark.group(0).strip('[] \t').lower()
+        return '(' + name + ')' if name in PROSODY_NAMES else ''
+    text = ANY_TAG_RE.sub(_rewrite, text)
+    return emotion, text.strip()
 
 
 def strip_emotion(text: str) -> str:
-    return PAUSE_RE.sub('', PROSODY_RE.sub('', EMOTION_RE.sub('', text or '')))
+    return ANY_TAG_RE.sub('', PAUSE_RE.sub('', PROSODY_RE.sub('', EMOTION_RE.sub('', text or ''))))
 
 HISTORY_MAX_TURNS = 8       # four user/assistant exchanges per call
 HISTORY_MAX_SESSIONS = 200  # LRU cap; entries never expire by time
