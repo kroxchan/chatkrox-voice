@@ -148,34 +148,62 @@ def take_emotion(sentence: str):
 def strip_emotion(text: str) -> str:
     return PAUSE_RE.sub('', PROSODY_RE.sub('', EMOTION_RE.sub('', text or '')))
 
-HISTORY_TTL = 1800          # keep the last call's context for 30 minutes
-HISTORY_MAX_TURNS = 8       # four user/assistant exchanges
+HISTORY_MAX_TURNS = 8       # four user/assistant exchanges per call
+HISTORY_MAX_SESSIONS = 200  # LRU cap; entries never expire by time
+HISTORY_FILE = os.getenv('CHAT_HISTORY_FILE', 'D:/livekit-voice/deploy/state/chat_history.json')
 _session_history = {}
+_history_loaded = False
+
+
+def _ensure_history_loaded():
+    """Load cached conversations from disk once, so a restart keeps context."""
+    global _history_loaded
+    if _history_loaded:
+        return
+    _history_loaded = True
+    try:
+        with open(HISTORY_FILE, encoding='utf-8') as handle:
+            data = json.load(handle)
+        if isinstance(data, dict):
+            for key, value in data.items():
+                if isinstance(value, list):
+                    _session_history[key] = value[-HISTORY_MAX_TURNS:]
+    except (OSError, ValueError):
+        pass
+
+
+def _flush_history():
+    try:
+        folder = os.path.dirname(HISTORY_FILE)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        temporary = HISTORY_FILE + '.tmp'
+        with open(temporary, 'w', encoding='utf-8') as handle:
+            json.dump(_session_history, handle, ensure_ascii=False)
+        os.replace(temporary, HISTORY_FILE)
+    except OSError:
+        pass
 
 
 def load_history(session_id):
-    """Restore the recent turns of a previous call (same browser session)."""
+    """Every call from the same browser continues where the last one stopped."""
     if not session_id:
         return []
-    item = _session_history.get(session_id)
-    if not item:
-        return []
-    expires, history = item
-    if expires < time.monotonic():
-        _session_history.pop(session_id, None)
-        return []
-    return list(history)
+    _ensure_history_loaded()
+    return list(_session_history.get(session_id, []))
 
 
 def save_history(session_id, history):
     if not session_id:
         return
-    _session_history[session_id] = (time.monotonic() + HISTORY_TTL, list(history)[-HISTORY_MAX_TURNS:])
-    if len(_session_history) > 128:
-        now = time.monotonic()
-        for key in [k for k, value in _session_history.items() if value[0] < now]:
-            _session_history.pop(key, None)
-
+    _ensure_history_loaded()
+    turns = list(history)[-HISTORY_MAX_TURNS:]
+    if turns:
+        _session_history.pop(session_id, None)
+        _session_history[session_id] = turns
+        while len(_session_history) > HISTORY_MAX_SESSIONS:
+            _session_history.pop(next(iter(_session_history)))
+    _flush_history()
 
 _sensevoice = None
 _sensevoice_lock = asyncio.Lock()
