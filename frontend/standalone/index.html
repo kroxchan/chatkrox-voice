@@ -104,7 +104,6 @@
 </div>
 
 <script>
-const ACCESS = localStorage.getItem('voice-ws:access') || '';
 const K = { ds: 'voice-ws:deepseek', mm: 'voice-ws:minimax', voice: 'voice-ws:voice', model: 'voice-ws:model', engine: 'voice-ws:engine', persona: 'voice-ws:persona', ttsModel: 'voice-ws:ttsmodel', session: 'voice-ws:session' };
 const $ = (id) => document.getElementById(id);
 let ws = null, micCtx = null, playCtx = null, processor = null, stream = null;
@@ -251,14 +250,16 @@ $('panelSave').onclick = () => {
 };
 
 $('query').onclick = async () => {
-  const key = (($('mm').value || sessionStorage.getItem(K.mm) || '') + '').trim();
+  const access = (localStorage.getItem('voice-ws:access') || '').trim();
+  if (access.length < 32) { banner('请先在后端口令里填好并保存，再查询声音', true); $('sheet').classList.add('show'); return; }
+  const key = (($('mm').value || localStorage.getItem(K.mm) || '') + '').trim();
   if (key.length < 16) { banner('先填写 MiniMax Key 再查询。', true); return; }
   $('query').disabled = true;
   $('query').textContent = '查询中…';
   try {
     const res = await fetch('/minimax/voices', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + ACCESS },
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + access },
       body: JSON.stringify({ minimaxKey: key, minimaxRegion: 'cn' })
     });
     const data = await res.json().catch(() => ({}));
