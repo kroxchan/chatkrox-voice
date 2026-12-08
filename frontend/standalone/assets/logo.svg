@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1" width="512" height="512" role="img" aria-label="语音通话">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a1a1e"/>
+      <stop offset="1" stop-color="#0a0a0c"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="0.022"/>
+    </filter>
+  </defs>
+  <rect width="1" height="1" rx="0.235" fill="url(#tile)"/>
+  <circle cx="0.5" cy="0.5" r="0.352" fill="none" stroke="rgb(110,231,183)" stroke-opacity="0.30" stroke-width="0.016"
+          stroke-dasharray="2.08 0.13" stroke-linecap="round" transform="rotate(-58 0.5 0.5)"/>
+    <rect x="0.2275" y="0.3700" width="0.0500" height="0.2600" rx="0.0250" fill="rgb(110,231,183)"/>
+    <rect x="0.3100" y="0.2800" width="0.0500" height="0.4400" rx="0.0250" fill="rgb(153,239,205)"/>
+    <rect x="0.3925" y="0.1900" width="0.0500" height="0.6200" rx="0.0250" fill="rgb(196,247,227)"/>
+    <rect x="0.4750" y="0.0700" width="0.0500" height="0.8600" rx="0.0250" fill="rgb(240,255,250)"/>
+    <rect x="0.5575" y="0.1900" width="0.0500" height="0.6200" rx="0.0250" fill="rgb(196,247,227)"/>
+    <rect x="0.6400" y="0.2800" width="0.0500" height="0.4400" rx="0.0250" fill="rgb(153,239,205)"/>
+    <rect x="0.7225" y="0.3700" width="0.0500" height="0.2600" rx="0.0250" fill="rgb(110,231,183)"/>
+  <g filter="url(#glow)" opacity="0.55">
+    <rect x="0.475" y="0.07" width="0.050" height="0.86" rx="0.025" fill="rgb(110,231,183)"/>
+  </g>
+</svg>
