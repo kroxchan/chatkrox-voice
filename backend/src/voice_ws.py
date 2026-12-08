@@ -148,6 +148,35 @@ def take_emotion(sentence: str):
 def strip_emotion(text: str) -> str:
     return PAUSE_RE.sub('', PROSODY_RE.sub('', EMOTION_RE.sub('', text or '')))
 
+HISTORY_TTL = 1800          # keep the last call's context for 30 minutes
+HISTORY_MAX_TURNS = 8       # four user/assistant exchanges
+_session_history = {}
+
+
+def load_history(session_id):
+    """Restore the recent turns of a previous call (same browser session)."""
+    if not session_id:
+        return []
+    item = _session_history.get(session_id)
+    if not item:
+        return []
+    expires, history = item
+    if expires < time.monotonic():
+        _session_history.pop(session_id, None)
+        return []
+    return list(history)
+
+
+def save_history(session_id, history):
+    if not session_id:
+        return
+    _session_history[session_id] = (time.monotonic() + HISTORY_TTL, list(history)[-HISTORY_MAX_TURNS:])
+    if len(_session_history) > 128:
+        now = time.monotonic()
+        for key in [k for k, value in _session_history.items() if value[0] < now]:
+            _session_history.pop(key, None)
+
+
 _sensevoice = None
 _sensevoice_lock = asyncio.Lock()
 
@@ -203,6 +232,7 @@ class Session:
         self.persona = ''
         self.deepseek_model = ''
         self.tts_engine = 'fast'
+        self.session_id = ''
         self.history = []
         self.buffer = np.empty(0, dtype=np.int16)
         self.speaking = False
@@ -413,6 +443,8 @@ async def voice_handler(request):
                         session.persona = str(payload.get('persona', ''))[:4000]
                         session.deepseek_model = str(payload.get('deepseekModel', ''))[:80]
                         session.tts_engine = 'minimax' if payload.get('ttsEngine') == 'minimax' else 'fast'
+                        session.session_id = str(payload.get('sessionId', ''))[:64]
+                        session.history = load_history(session.session_id)
                         session.reset_buffer()
                         await session.send_event(type='ready')
                         await session.send_event(type='state', state='listening')
@@ -436,5 +468,6 @@ async def voice_handler(request):
     finally:
         if session.worker and not session.worker.done():
             session.worker.cancel()
+        save_history(session.session_id, session.history)
         await ws.close()
     return ws
