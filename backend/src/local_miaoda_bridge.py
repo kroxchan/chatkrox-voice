@@ -321,6 +321,9 @@ async def run():
     app['voice_config'] = config
     from voice_ws import voice_handler
     app.router.add_route('GET', '/voice', voice_handler)
+    from voice_ws import activate_handler
+    app.router.add_route('POST', '/activate', activate_handler)
+    app.router.add_route('OPTIONS', '/activate', activate_handler)
     import asyncio as _asyncio
     from voice_ws import warmup as _voice_warmup
     _asyncio.create_task(_voice_warmup())
