@@ -20,6 +20,10 @@ def _allowed_hosts(config):
     base = urlsplit('//' + config.host).hostname
     if base and ':' not in config.host:
         allowed.add(base.lower())
+    for item in getattr(config, 'extra_hosts', ()) or ():
+        item = item.strip().lower()
+        if item:
+            allowed.add(item)
     for item in os.getenv('VOICE_EXTRA_HOSTS', '').split(','):
         item = item.strip().lower()
         if item:
@@ -32,6 +36,10 @@ def _allowed_origins(config):
     allowed = set()
     for item in (getattr(config, 'origin', '') or '').split(','):
         item = item.strip().lower().rstrip('/')
+        if item:
+            allowed.add(item)
+    for item in getattr(config, 'allowed_origins', ()) or ():
+        item = str(item).strip().lower().rstrip('/')
         if item:
             allowed.add(item)
     for item in os.getenv('VOICE_ALLOWED_ORIGINS', '').split(','):
