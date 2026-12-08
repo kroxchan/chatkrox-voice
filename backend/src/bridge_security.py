@@ -1,7 +1,8 @@
-"""Exact Origin/Host, bearer authentication, and bounded request budget.
+"""Exact Origin/Host matching, bearer authentication, and a bounded request budget.
 
-Host and Origin are compared on hostname only: the public entry can be reached
-on a non-standard port (Sakura frp tunnel), so the port must not break matching.
+Host and Origin are compared **verbatim** (port and scheme included) against
+explicit allowlists. That keeps a tunnel entry such as ``chatkrox.top:34173``
+working while still rejecting a different port or scheme.
 """
 import os
 import secrets
@@ -12,30 +13,29 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 
-def _allowed_origins(config):
-    """Browser origins allowed to call this backend (CORS + WebSocket)."""
-    allowed = set()
+def _allowed_hosts(config):
+    """Host header values we accept. A host without a port also matches its
+    bare form; a host configured *with* a port matches only that port."""
+    allowed = {config.host.lower()}
     base = urlsplit('//' + config.host).hostname
-    if base:
-        allowed.add(base)
-    # the configured single origin (VOICE_ALLOWED_ORIGIN) is always allowed
-    for item in (getattr(config, 'origin', '') or '').split(','):
+    if base and ':' not in config.host:
+        allowed.add(base.lower())
+    for item in os.getenv('VOICE_EXTRA_HOSTS', '').split(','):
         item = item.strip().lower()
         if item:
-            allowed.add(urlsplit(item).hostname if '://' in item else item)
-    for item in os.getenv('VOICE_ALLOWED_ORIGINS', '').split(','):
-        item = item.strip().lower()
-        if not item:
-            continue
-        allowed.add(urlsplit(item).hostname if '://' in item else item)
+            allowed.add(item)
     return allowed
 
 
-def _allowed_hosts(config):
-    allowed = {urlsplit('//' + config.host).hostname or config.host}
-    extra = os.getenv('VOICE_EXTRA_HOSTS', '')
-    for item in extra.split(','):
-        item = item.strip().lower()
+def _allowed_origins(config):
+    """Browser origins accepted for CORS and for the WebSocket handshake."""
+    allowed = set()
+    for item in (getattr(config, 'origin', '') or '').split(','):
+        item = item.strip().lower().rstrip('/')
+        if item:
+            allowed.add(item)
+    for item in os.getenv('VOICE_ALLOWED_ORIGINS', '').split(','):
+        item = item.strip().lower().rstrip('/')
         if item:
             allowed.add(item)
     return allowed
@@ -43,7 +43,7 @@ def _allowed_hosts(config):
 
 def make_security(config):
     budget = deque()
-    allowed = _allowed_hosts(config)
+    hosts = _allowed_hosts(config)
     origins = _allowed_origins(config)
 
     @web.middleware
@@ -53,14 +53,11 @@ def make_security(config):
                    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
                    'Access-Control-Allow-Private-Network': 'true',
                    'Cache-Control': 'no-store', 'Vary': 'Origin'}
-        host = (urlsplit('//' + (request.host or '')).hostname or '').lower()
-        if host not in allowed:
+        if (request.host or '').lower() not in hosts:
             return web.json_response({'error': 'origin_or_host_denied'}, status=403)
         origin = request.headers.get('Origin')
-        if origin is not None:
-            parsed = urlsplit(origin)
-            if parsed.scheme not in ('https', 'http') or parsed.hostname not in origins:
-                return web.json_response({'error': 'origin_or_host_denied'}, status=403)
+        if origin is not None and origin.strip().lower().rstrip('/') not in origins:
+            return web.json_response({'error': 'origin_or_host_denied'}, status=403)
         if request.method == 'OPTIONS':
             return web.Response(status=204, headers=headers)
         # WebSocket upgrade cannot carry an Authorization header from the browser;
