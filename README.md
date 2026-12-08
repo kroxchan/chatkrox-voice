@@ -117,6 +117,13 @@ VOICE_ALLOWED_ORIGIN=https://your-published-host.example bash start.command
 
 `backend/src/voice_ws.py` 提供 16 kHz 上行、24 kHz 下行的 PCM WebSocket；支持常开麦、增量字幕和打断回收，仍是 VAD/Whisper/文本 LLM/TTS 分轮流水线。MiniMax 失败默认报错而不换音色。
 
+## 零构建单文件前端
+
+[`frontend/standalone/index.html`](frontend/standalone/index.html) 是一份不依赖 Vite / npm 的单页前端，
+与 `docs/direct-websocket.md` 的协议一致：16 kHz PCM 上行、24 kHz 下行、角色设定、音色查询、语音引擎切换，
+直接把文件丢进静态目录或反向代理即可对外。访问口令在页面里填写，源码中不含任何密钥或域名。
+Key 保存在浏览器 `localStorage`（明文，个人设备适用），设置面板提供一键清除。
+
 ## 安全与费用
 
 - DeepSeek/MiniMax Key 不写入后端文件、Git、日志或网页构建。默认仅页面内存和该次会话持有。
