@@ -72,6 +72,9 @@
 <div id="sheet">
   <div id="panel">
     <h2>设置</h2>
+    <label>激活码（填这个就自动配好 Key 和音色）</label>
+    <input id="activation" placeholder="例如 KROX-XXXX-XXXX" autocomplete="off">
+    <button id="activate" type="button" style="margin-top:8px;padding:11px;border-radius:11px;border:none;background:#f2f2f2;color:#0b0b0c;font-weight:600;font-size:15px;">激活</button>
     <label>后端访问口令</label>
     <input id="access" type="password" placeholder="48 位访问口令" autocomplete="off">
     <label>DeepSeek Key（必填）</label>
@@ -398,6 +401,38 @@ $('call').onclick = () => {
   if ($('call').classList.contains('hangup')) hangup();
   else startCall();
 };
+const _activate = $('activate');
+if (_activate) {
+  _activate.onclick = async () => {
+    const code = (($('activation')?.value) || '').trim();
+    if (!code) { banner('先填激活码', true); return; }
+    _activate.disabled = true;
+    _activate.textContent = '激活中…';
+    try {
+      const res = await fetch('/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      localStorage.setItem('voice-ws:access', data.accessKey || '');
+      localStorage.setItem(K.ds, data.deepseekKey || '');
+      localStorage.setItem(K.mm, data.minimaxKey || '');
+      localStorage.setItem(K.voice, data.voice || 'Chinese (Mandarin)_Lyrical_Voice');
+      localStorage.setItem(K.ttsModel, data.model || 'speech-2.8-turbo');
+      localStorage.setItem(K.engine, data.engine || 'minimax');
+      loadSettings();
+      banner('激活成功：Key、音色、口令都已填好，直接点开始通话');
+    } catch (err) {
+      const map = { invalid_code: '激活码不对', activation_disabled: '服务端没开激活', preset_missing: '服务端没放预设文件' };
+      banner('激活失败：' + (map[err.message] || err.message || '未知错误'), true);
+    } finally {
+      _activate.disabled = false;
+      _activate.textContent = '激活';
+    }
+  };
+}
 const _newSession = $('newSession');
 if (_newSession) { _newSession.onclick = () => { localStorage.setItem(K.session, crypto.randomUUID()); transcript = []; localStorage.removeItem(TRANSCRIPT_KEY); document.getElementById('captions').innerHTML = '<div id="empty">点下面按钮开始，然后直接说话。</div>'; banner('已开始新会话，字幕和上下文都清空了'); }; }
 const _forget = $('forget');
