@@ -250,8 +250,9 @@ $('panelSave').onclick = () => {
 };
 
 $('query').onclick = async () => {
-  const access = (localStorage.getItem('voice-ws:access') || '').trim();
-  if (access.length < 32) { banner('请先在后端口令里填好并保存，再查询声音', true); $('sheet').classList.add('show'); return; }
+  const access = ((($('access')?.value) || localStorage.getItem('voice-ws:access') || '') + '').trim();
+  if (access.length < 32) { banner('后端访问口令没填：48 位口令在设置最上面那一栏', true); $('sheet').classList.add('show'); return; }
+  localStorage.setItem('voice-ws:access', access);
   const key = (($('mm').value || localStorage.getItem(K.mm) || '') + '').trim();
   if (key.length < 16) { banner('先填写 MiniMax Key 再查询。', true); return; }
   $('query').disabled = true;
