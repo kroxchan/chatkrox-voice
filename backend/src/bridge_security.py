@@ -18,6 +18,11 @@ def _allowed_origins(config):
     base = urlsplit('//' + config.host).hostname
     if base:
         allowed.add(base)
+    # the configured single origin (VOICE_ALLOWED_ORIGIN) is always allowed
+    for item in (getattr(config, 'origin', '') or '').split(','):
+        item = item.strip().lower()
+        if item:
+            allowed.add(urlsplit(item).hostname if '://' in item else item)
     for item in os.getenv('VOICE_ALLOWED_ORIGINS', '').split(','):
         item = item.strip().lower()
         if not item:
@@ -48,7 +53,7 @@ def make_security(config):
                    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
                    'Access-Control-Allow-Private-Network': 'true',
                    'Cache-Control': 'no-store', 'Vary': 'Origin'}
-        host = request.url.host
+        host = (urlsplit('//' + (request.host or '')).hostname or '').lower()
         if host not in allowed:
             return web.json_response({'error': 'origin_or_host_denied'}, status=403)
         origin = request.headers.get('Origin')
