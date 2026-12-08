@@ -1,18 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1" width="512" height="512" role="img" aria-label="chatkrox">
+  <title>chatkrox</title>
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#18181c"/>
       <stop offset="1" stop-color="#070708"/>
     </linearGradient>
-    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#d6dcde"/>
-    </linearGradient>
-    <mask id="crescent">
-      <circle cx="0.5" cy="0.5" r="0.33" fill="white"/>
-      <circle cx="0.830" cy="0.5" r="0.33" fill="black"/>
+    <mask id="aperture">
+      <circle cx="0.5" cy="0.5" r="0.3350" fill="white"/>
+      <rect x="0.500" y="0" width="0.500" height="1" fill="black"/>
+      <circle cx="0.5" cy="0.5" r="0.155" fill="black"/>
     </mask>
   </defs>
   <rect width="1" height="1" rx="0.235" fill="url(#tile)"/>
-  <rect width="1" height="1" fill="url(#ink)" mask="url(#crescent)"/>
+  <rect width="1" height="1" fill="#f7fafb" mask="url(#aperture)"/>
 </svg>
