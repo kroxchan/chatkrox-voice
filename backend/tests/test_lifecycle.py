@@ -1,5 +1,5 @@
 import unittest as _skip_unittest
-_skip_unittest.SkipTest('legacy suite: targets the previous voice_ws architecture')
+raise _skip_unittest.SkipTest('legacy suite: targets the previous voice_ws architecture')
 """Verification before process restart; CPU inference may finish natively."""
 import asyncio
 import json
