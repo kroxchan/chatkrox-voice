@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 import re
+import secrets
 import time
 
 import av
@@ -247,6 +248,38 @@ def clean_asr_text(text: str) -> str:
     return re.sub(r'<\|[^|]*\|>', '', text or '').strip()
 
 
+
+async def activate_handler(request):
+    """Exchange an activation code for a preconfigured credential bundle.
+
+    The bundle lives in a server-side JSON file; keys never ship inside the
+    page source. The activation code itself is the credential here.
+    """
+    expected = os.getenv('VOICE_ACTIVATION_CODE', '')
+    preset_file = os.getenv('VOICE_PRESET_FILE', '')
+    if not expected or not preset_file:
+        return web.json_response({'error': 'activation_disabled'}, status=503)
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        return web.json_response({'error': 'invalid_request'}, status=400)
+    code = str(payload.get('code', '')).strip()
+    if not secrets.compare_digest(code.encode(), expected.encode()):
+        return web.json_response({'error': 'invalid_code'}, status=403)
+    try:
+        with open(preset_file, encoding='utf-8') as handle:
+            preset = json.load(handle)
+    except (OSError, ValueError):
+        return web.json_response({'error': 'preset_missing'}, status=500)
+    config = request.app['voice_config']
+    return web.json_response({
+        'accessKey': config.access_key,
+        'deepseekKey': str(preset.get('deepseekKey', ''))[:200],
+        'minimaxKey': str(preset.get('minimaxKey', ''))[:400],
+        'voice': str(preset.get('voice', ''))[:200],
+        'model': str(preset.get('model', 'speech-2.8-turbo'))[:40],
+        'engine': 'minimax' if preset.get('engine') == 'minimax' else 'fast',
+    })
 class Session:
     def __init__(self, ws, config):
         self.ws = ws
