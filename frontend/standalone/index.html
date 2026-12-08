@@ -126,7 +126,21 @@ function setState(text, mode) {
   $('ring').className = mode || '';
 }
 function cleanEmo(text) { return (text || '').replace(/\[emo:[a-z]*\]?/g, ''); }
-function addLine(role, text, streaming) {
+let transcript = [];
+const TRANSCRIPT_KEY = 'voice-ws:transcript';
+
+function persistTranscript() {
+  try { localStorage.setItem(TRANSCRIPT_KEY, JSON.stringify(transcript.slice(-120))); } catch (e) { /* storage full */ }
+}
+
+function loadTranscript() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(TRANSCRIPT_KEY) || '[]');
+    return Array.isArray(raw) ? raw.filter((m) => m && typeof m.text === 'string' && (m.role === 'user' || m.role === 'assistant')) : [];
+  } catch (e) { return []; }
+}
+
+function paintLine(role, text, streaming) {
   $('empty')?.remove();
   const div = document.createElement('div');
   div.className = 'line ' + role;
@@ -140,6 +154,19 @@ function addLine(role, text, streaming) {
   $('captions').appendChild(div);
   $('captions').scrollTop = $('captions').scrollHeight;
   return div;
+}
+
+function addLine(role, text, streaming) {
+  const el = paintLine(role, text, streaming);
+  transcript.push({ role, text });
+  el.dataset.tIdx = String(transcript.length - 1);
+  persistTranscript();
+  return el;
+}
+
+function restoreTranscript() {
+  transcript = loadTranscript();
+  transcript.forEach((item) => paintLine(item.role, item.text, false));
 }
 function resampleTo16k(input, fromRate) {
   if (!fromRate || fromRate === 16000) return input;
@@ -301,7 +328,7 @@ async function startCall() {
       else if (msg.type === 'assistant_delta') {
         const last = $('captions').lastElementChild;
         const piece = cleanEmo(msg.text);
-        if (last && last.dataset.streaming === '1') last.lastChild.textContent = cleanEmo(last.lastChild.textContent + piece);
+        if (last && last.dataset.streaming === '1') { last.lastChild.textContent = cleanEmo(last.lastChild.textContent + piece); const idx = Number(last.dataset.tIdx); if (transcript[idx]) { transcript[idx].text = last.lastChild.textContent; persistTranscript(); } }
         else addLine('assistant', piece, true);
         $('captions').scrollTop = $('captions').scrollHeight;
       }
@@ -370,11 +397,12 @@ $('call').onclick = () => {
   else startCall();
 };
 const _newSession = $('newSession');
-if (_newSession) { _newSession.onclick = () => { localStorage.setItem(K.session, crypto.randomUUID()); banner('已开始新会话，下一通从空白上下文开始'); }; }
+if (_newSession) { _newSession.onclick = () => { localStorage.setItem(K.session, crypto.randomUUID()); transcript = []; localStorage.removeItem(TRANSCRIPT_KEY); document.getElementById('captions').innerHTML = '<div id="empty">点下面按钮开始，然后直接说话。</div>'; banner('已开始新会话，字幕和上下文都清空了'); }; }
 const _forget = $('forget');
 if (_forget) { _forget.onclick = () => { [K.ds, K.mm, K.voice, K.model, K.engine, K.persona, K.ttsModel, K.session, 'voice-ws:access'].forEach((key) => localStorage.removeItem(key)); loadSettings(); banner('已清除本机保存的 Key'); }; }
 const _unlock = $('unlock');
 if (_unlock) { _unlock.onclick = async () => { try { if (playCtx) { await playCtx.resume(); } } catch (e) {} banner('已尝试恢复播放，请再听一次'); }; }
+restoreTranscript();
 loadSettings();
 if (!localStorage.getItem(K.ds)) $('sheet').classList.add('show');
 </script>
