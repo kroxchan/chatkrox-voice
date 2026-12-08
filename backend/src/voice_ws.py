@@ -5,6 +5,7 @@ survives carrier-grade NAT because it is plain HTTPS traffic through the tunnel.
 Pipeline: energy VAD -> Whisper -> DeepSeek (stream) -> MiniMax or edge-tts.
 """
 import asyncio
+import html
 import json
 import os
 import re
@@ -23,7 +24,9 @@ FRAME_MS = 64
 MIN_SPEECH_S = 0.3
 SILENCE_HANG_S = 1.0
 MAX_SEGMENT_S = 25.0
-VPAD_THRESHOLD = 0.008
+VPAD_THRESHOLD = 0.012
+NOISE_MIN, NOISE_MAX = 0.006, 0.085   # bounds for the background-level estimate
+NOISE_MULT = 2.4                      # gate = max(VPAD_THRESHOLD, noise * NOISE_MULT)
 
 MINIMAX_BASES = {'cn': 'https://api.minimaxi.com', 'global': 'https://api.minimax.io'}
 SYSTEM_PROMPT = ('你是一个中文语音助手，正在打电话。用口语回答，最多两句，每句不超过二十个字，不要列表、不要 Markdown、不要旁白。'
@@ -31,7 +34,8 @@ SYSTEM_PROMPT = ('你是一个中文语音助手，正在打电话。用口语�
                  '1) 每句开头加情绪标记，只能是 happy / sad / angry / surprised / calm / fearful 之一，格式严格为 [emo:happy]，只有情绪明显时才加；'
                  '2) 句中可插入语气词标签 (laughs) 笑、(sighs) 叹气、(emm) 嗯、(breath) 换气，最多每两句一个，不要滥用；'
                  '3) 需要停顿时用 <#0.3#>（单位秒，最大 0.5）。'
-                 '平时的回答不要堆砌标签，像真人说话那样自然。')
+                 '平时的回答不要堆砌标签，像真人说话那样自然。'
+                 '遇到现在/今天/最新/多少钱/谁赢了/天气这类实时问题，先调用 web_search 再回答，不要凭记忆编。')
 
 _whisper = None
 _whisper_lock = asyncio.Lock()
@@ -126,6 +130,7 @@ async def tts_edge(text, emotion=None):
     return decode_to_pcm(bytes(raw))
 
 
+DSML_RE = re.compile(r'</?\uff5c\uff5cDSML\uff5c\uff5c[^>]*>')
 EMOTION_RE = re.compile(r'\[(?:emo:)?(happy|sad|angry|surprised|calm|fearful)\]\s*')
 PAUSE_RE = re.compile(r'<#\d+(?:\.\d+)?#>')
 ANY_TAG_RE = re.compile(r'\[[A-Za-z:]{1,20}\]\s*')
@@ -158,7 +163,8 @@ def take_emotion(sentence: str):
 
 
 def strip_emotion(text: str) -> str:
-    return ANY_TAG_RE.sub('', PAUSE_RE.sub('', PROSODY_RE.sub('', EMOTION_RE.sub('', text or ''))))
+    cleaned = ANY_TAG_RE.sub('', PAUSE_RE.sub('', PROSODY_RE.sub('', EMOTION_RE.sub('', text or ''))))
+    return DSML_RE.sub('', cleaned).strip()
 
 HISTORY_MAX_TURNS = 8       # four user/assistant exchanges per call
 HISTORY_MAX_SESSIONS = 200  # LRU cap; entries never expire by time
@@ -291,6 +297,93 @@ async def activate_handler(request):
         'model': str(preset.get('model', 'speech-2.8-turbo'))[:40],
         'engine': 'minimax' if preset.get('engine') == 'minimax' else 'fast',
     })
+SEARCH_TOOL = {
+    'type': 'function',
+    'function': {
+        'name': 'web_search',
+        'description': ('搜索互联网获取实时信息：新闻、天气、比分、价格、股价、上映时间、'
+                        '人物近况、以及任何你不确定的最新事实。用户问到「现在/今天/最新/多少钱/谁赢了」'
+                        '这类问题时必须调用，不要凭记忆回答。query 要具体：带上年份月份或完整名词，'
+                        '例如「北京 12月9日 天气 气温」而不是「今天天气」。'),
+        'parameters': {
+            'type': 'object',
+            'properties': {
+                'query': {'type': 'string', 'description': '搜索关键词，简洁具体，例如「北京 明天 天气」'},
+            },
+            'required': ['query'],
+        },
+    },
+}
+
+SEARCH_HEADERS = {
+    'User-Agent': ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+                   '(KHTML, like Gecko) Chrome/120.0 Safari/537.36'),
+    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+}
+
+
+SNIPPET_NOISE = re.compile(r'(阅读更多|百度快照|\s+\|\s+)')
+JUNK_RE = re.compile(r'(黄历|老黄历|日历网|吉日|宜忌|算命|星座运势|历史上的今天)')
+
+
+def _strip_tags(fragment):
+    plain = re.sub(r'<[^>]+>', '', fragment or '')
+    plain = html.unescape(plain)
+    plain = re.sub(r'\s+', ' ', plain).strip()
+    return plain
+
+
+def _extract(html_text, pattern, limit):
+    """Pull title/snippet pairs out of a result page."""
+    items = []
+    for match in re.finditer(pattern, html_text, re.S):
+        block = match.group(0)
+        title = re.search(r'<h3[^>]*>.*?<a[^>]*>(.*?)</a>', block, re.S)
+        if not title:
+            title = re.search(r'<h2[^>]*>.*?<a[^>]*>(.*?)</a>', block, re.S)
+        snippet = re.search(r'<p[^>]*>(.*?)</p>', block, re.S)
+        if not snippet:
+            snippet = re.search(r'class="[^"]*(?:content|c-abstract)[^"]*"[^>]*>(.*?)</', block, re.S)
+        heading = _strip_tags(title.group(1)) if title else ''
+        body = _strip_tags(snippet.group(1)) if snippet else ''
+        if heading and not JUNK_RE.search(heading):
+            items.append('- ' + heading + '：' + body[:180] if body else '- ' + heading)
+        if len(items) >= limit:
+            break
+    return items
+
+
+async def _fetch(session, url, params):
+    async with session.get(url, params=params, headers=SEARCH_HEADERS) as response:
+        if response.status != 200:
+            return ''
+        return await response.text()
+
+
+async def web_search(query, limit=4):
+    """Baidu first (best Chinese coverage), Bing as the fallback."""
+    query = (query or '').strip()[:200]
+    if not query:
+        return '（搜索词为空）'
+    items = []
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=9)) as session:
+            page = await _fetch(session, 'https://www.baidu.com/s', {'wd': query, 'ie': 'utf-8'})
+            if page:
+                items = _extract(page, r'<div[^>]*class="result[^"]*"[^>]*>.*?</div>\s*</div>', limit)
+                print('/voice search baidu q=%r hits=%d' % (query, len(items)), flush=True)
+            if not items:
+                page = await _fetch(session, 'https://www.bing.com/search',
+                                    {'q': query, 'setlang': 'zh-hans', 'cc': 'CN'})
+                if page:
+                    items = _extract(page, r'<li class="b_algo".*?</li>', limit)
+                    print('/voice search bing q=%r hits=%d' % (query, len(items)), flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print('/voice search failed:', type(exc).__name__, flush=True)
+        return '（搜索失败）'
+    return '\n'.join(items) if items else '（没有找到相关结果）'
+
+
 class Session:
     def __init__(self, ws, config):
         self.ws = ws
@@ -309,6 +402,7 @@ class Session:
         self.buffer = np.empty(0, dtype=np.int16)
         self.speaking = False
         self.silence = 0.0
+        self.noise = .012          # running background level
         self.segment = np.empty(0, dtype=np.int16)
         self.worker: asyncio.Task | None = None
         self.aborted = False
@@ -329,7 +423,17 @@ class Session:
             return None
         level = rms_level(block)
         frame_s = block.size / SR_IN
-        if level >= VPAD_THRESHOLD:
+        # Track the room only between utterances: fall fast when it is quiet, rise
+        # quickly when it gets noisy. Freezing during speech stops the gate from
+        # climbing on top of the user's own voice and cutting them off.
+        if not self.speaking:
+            if level < self.noise * 1.6:
+                self.noise = self.noise * .94 + level * .06
+            else:
+                self.noise = self.noise * .82 + min(level, .08) * .18
+        self.noise = min(NOISE_MAX, max(NOISE_MIN, self.noise))
+        gate = max(VPAD_THRESHOLD, self.noise * NOISE_MULT)
+        if level >= gate:
             self.speaking = True
             self.silence = 0.0
             self.segment = np.concatenate([self.segment, block]) if self.segment.size else block.copy()
@@ -383,34 +487,86 @@ class Session:
         messages.append({'role': 'user', 'content': text})
         model = self.deepseek_model or os.getenv('DEEPSEEK_MODEL', 'deepseek-flash')
         print(f'/voice llm request model={model} chars={len(text)}', flush=True)
-        stream = await asyncio.wait_for(client.chat.completions.create(
-            model=model, messages=messages, stream=True), 20)
-        print('/voice llm stream open', flush=True)
 
         # Sentences are synthesised concurrently; one sender keeps playback order.
         queue: asyncio.Queue = asyncio.Queue()
         sender = asyncio.create_task(self._send_worker(queue))
         buffer, spoken, first = '', '', True
         try:
-            async for chunk in stream:
-                delta = (chunk.choices[0].delta.content or '') if chunk.choices else ''
-                if not delta:
+            for round_index in range(2):
+                attachment = ({'tools': [SEARCH_TOOL], 'tool_choice': 'auto'}
+                              if round_index == 0 else
+                              {'tools': [SEARCH_TOOL], 'tool_choice': 'none'})
+                turn_model = model if round_index == 0 else os.getenv('DEEPSEEK_TOOL_MODEL', 'deepseek-chat')
+                stream = await asyncio.wait_for(client.chat.completions.create(
+                    model=turn_model, messages=messages, stream=True, **attachment), 25)
+                print('/voice llm stream open', flush=True)
+                calls = {}
+                spoke = False
+                async for chunk in stream:
+                    if not chunk.choices:
+                        continue
+                    delta = chunk.choices[0].delta
+                    for call in (getattr(delta, 'tool_calls', None) or []):
+                        slot = calls.setdefault(call.index, {'id': '', 'name': '', 'args': ''})
+                        if getattr(call, 'id', None):
+                            slot['id'] = call.id
+                        fn = getattr(call, 'function', None)
+                        if fn is not None:
+                            if getattr(fn, 'name', None):
+                                slot['name'] = fn.name
+                            if getattr(fn, 'arguments', None):
+                                slot['args'] += fn.arguments
+                    piece = delta.content or ''
+                    if not piece:
+                        continue
+                    spoke = True
+                    if first:
+                        first = False
+                        await self.send_event(type='state', state='speaking')
+                    buffer += piece
+                    while True:
+                        match = re.search(r'[。！？!?；;\n]', buffer)
+                        if not match:
+                            break
+                        sentence, buffer = buffer[:match.end()], buffer[match.end():]
+                        # Whole sentences keep tag stripping from splitting a marker.
+                        clean = strip_emotion(sentence)
+                        spoken += clean
+                        if clean:
+                            await self.send_event(type='assistant_delta', text=clean)
+                        await queue.put(asyncio.create_task(self._synthesize(sentence)))
+                if calls and not spoke:
+                    print(f'/voice tool round {round_index} calls={list(calls)}', flush=True)
+                    messages.append({
+                        'role': 'assistant',
+                        'content': '',
+                        'tool_calls': [
+                            {'id': slot['id'] or f'call_{index}', 'type': 'function',
+                             'function': {'name': slot['name'], 'arguments': slot['args'] or '{}'}}
+                            for index, slot in calls.items()
+                        ],
+                    })
+                    for index, slot in calls.items():
+                        try:
+                            query = json.loads(slot['args'] or '{}').get('query', '')
+                        except ValueError:
+                            query = ''
+                        answer = await web_search(query)
+                        messages.append({'role': 'tool',
+                                         'tool_call_id': slot['id'] or f'call_{index}',
+                                         'content': answer})
+                    # One nudge for the whole round, after every tool reply is in place:
+                    # OpenAI requires tool messages to sit directly after the assistant call.
+                    messages.append({'role': 'system',
+                                     'content': '已拿到搜索结果。把结果里出现的具体信息（型号、价格、日期、'
+                                                '温度、比分、人名）直接用一句口语说出来，'
+                                                '例如「国行 256G 是 9999 起」。'
+                                                '即使信息不完整，也要把看到的部分说出来，'
+                                                '不要说「没查到」「不确定」「搜不到」。'
+                                                '不要复述搜索关键词，不要只列名词。'})
                     continue
-                if first:
-                    first = False
-                    await self.send_event(type='state', state='speaking')
-                buffer += delta
-                while True:
-                    match = re.search(r'[。！？!?；;\n]', buffer)
-                    if not match:
-                        break
-                    sentence, buffer = buffer[:match.end()], buffer[match.end():]
-                    # Emit whole sentences so tag stripping never splits a marker.
-                    clean = strip_emotion(sentence)
-                    spoken += clean
-                    if clean:
-                        await self.send_event(type='assistant_delta', text=clean)
-                    await queue.put(asyncio.create_task(self._synthesize(sentence)))
+                break
             if buffer.strip():
                 clean = strip_emotion(buffer)
                 spoken += clean
