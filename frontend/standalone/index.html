@@ -98,13 +98,14 @@
     <input id="model" value="deepseek-flash">
     <p class="hint">Key 保存在本设备的 localStorage，关闭标签页、重启浏览器都不用重填。公用电脑用完请点下面的「清除本机保存的 Key」。</p>
     <div class="row"><button id="panelClose" type="button">取消</button><button id="panelSave" type="button">保存</button></div>
+    <button id="newSession" type="button" style="margin-top:14px;padding:11px;border-radius:11px;border:1px solid #2a2a2e;background:none;color:#f2f2f2;font-size:14px;">开始新会话（清空上下文）</button>
     <button id="forget" type="button" style="margin-top:14px;padding:11px;border-radius:11px;border:1px solid #3a1d1d;background:none;color:#ffb4b4;font-size:14px;">清除本机保存的 Key</button>
   </div>
 </div>
 
 <script>
 const ACCESS = localStorage.getItem('voice-ws:access') || '';
-const K = { ds: 'voice-ws:deepseek', mm: 'voice-ws:minimax', voice: 'voice-ws:voice', model: 'voice-ws:model', engine: 'voice-ws:engine', persona: 'voice-ws:persona', ttsModel: 'voice-ws:ttsmodel' };
+const K = { ds: 'voice-ws:deepseek', mm: 'voice-ws:minimax', voice: 'voice-ws:voice', model: 'voice-ws:model', engine: 'voice-ws:engine', persona: 'voice-ws:persona', ttsModel: 'voice-ws:ttsmodel', session: 'voice-ws:session' };
 const $ = (id) => document.getElementById(id);
 let ws = null, micCtx = null, playCtx = null, processor = null, stream = null;
 let playing = false, nextPlayTime = 0, sources = [];
@@ -284,7 +285,8 @@ async function startCall() {
     deepseekModel: (localStorage.getItem(K.model) || 'deepseek-flash'),
     ttsEngine: (localStorage.getItem(K.engine) || 'fast'),
     voice: localStorage.getItem(K.voice) || 'Chinese (Mandarin)_Lyrical_Voice',
-    persona: (localStorage.getItem(K.persona) || '').slice(0, 4000)
+    persona: (localStorage.getItem(K.persona) || '').slice(0, 4000),
+    sessionId: (function () { let id = localStorage.getItem(K.session); if (!id) { id = crypto.randomUUID(); localStorage.setItem(K.session, id); } return id; })(),
   }));
   ws.onmessage = (event) => {
     if (typeof event.data === 'string') {
@@ -367,8 +369,10 @@ $('call').onclick = () => {
   if ($('call').classList.contains('hangup')) hangup();
   else startCall();
 };
+const _newSession = $('newSession');
+if (_newSession) { _newSession.onclick = () => { localStorage.setItem(K.session, crypto.randomUUID()); banner('已开始新会话，下一通从空白上下文开始'); }; }
 const _forget = $('forget');
-if (_forget) { _forget.onclick = () => { [K.ds, K.mm, K.voice, K.model, K.engine, K.persona, K.ttsModel, 'voice-ws:access'].forEach((key) => localStorage.removeItem(key)); loadSettings(); banner('已清除本机保存的 Key'); }; }
+if (_forget) { _forget.onclick = () => { [K.ds, K.mm, K.voice, K.model, K.engine, K.persona, K.ttsModel, K.session, 'voice-ws:access'].forEach((key) => localStorage.removeItem(key)); loadSettings(); banner('已清除本机保存的 Key'); }; }
 const _unlock = $('unlock');
 if (_unlock) { _unlock.onclick = async () => { try { if (playCtx) { await playCtx.resume(); } } catch (e) {} banner('已尝试恢复播放，请再听一次'); }; }
 loadSettings();
