@@ -156,3 +156,53 @@ def search_history(aid, keywords, days=30, limit=6):
         stamp = time.strftime('%m-%d %H:%M', time.localtime(ts))
         out.append({'when': stamp, 'role': role, 'text': content})
     return out
+
+DAILY_TURN_LIMIT = int(os.getenv('VOICE_DAILY_TURNS', '200'))
+USAGE_DDL = "CREATE TABLE IF NOT EXISTS usage (account TEXT NOT NULL, day TEXT NOT NULL, " \
+            "turns INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (account, day))"
+
+
+def _today():
+    return time.strftime('%Y-%m-%d', time.localtime())
+
+
+def usage_today(account_id):
+    conn = _db()
+    try:
+        conn.execute(USAGE_DDL)
+        row = conn.execute('SELECT turns FROM usage WHERE account=? AND day=?',
+                           (account_id, _today())).fetchone()
+        return int(row[0]) if row else 0
+    finally:
+        conn.close()
+
+
+def bump_usage(account_id):
+    if not account_id:
+        return 0
+    conn = _db()
+    try:
+        conn.execute(USAGE_DDL)
+        conn.execute('INSERT INTO usage(account, day, turns) VALUES(?,?,1) '
+                     'ON CONFLICT(account, day) DO UPDATE SET turns = turns + 1',
+                     (account_id, _today()))
+        conn.commit()
+        row = conn.execute('SELECT turns FROM usage WHERE account=? AND day=?',
+                           (account_id, _today())).fetchone()
+        return int(row[0]) if row else 0
+    finally:
+        conn.close()
+
+
+def account_summary(account_id):
+    info = _load_json(ACCOUNTS, {}).get(account_id, {})
+    memory = load_memory(account_id)
+    return {
+        'account': account_id,
+        'label': info.get('label', ''),
+        'created': info.get('created', 0),
+        'facts': len(memory.get('facts', [])),
+        'summaries': len(memory.get('summaries', [])),
+        'todayTurns': usage_today(account_id),
+        'dailyLimit': DAILY_TURN_LIMIT,
+    }
