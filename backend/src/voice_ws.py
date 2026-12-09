@@ -436,25 +436,30 @@ async def web_search(query, limit=4):
 
 FIRST_SPLIT_FINAL = re.compile(r'[。！？!?；;\n]')
 FIRST_SPLIT_SOFT = re.compile(r'[，,、；;]')
-FIRST_MIN_CHARS = 6      # do not split "嗯，" into its own utterance
+FIRST_MIN_CHARS = 4      # "你好呀，" is enough; "嗯，" is not
 FIRST_MAX_CHARS = 42     # keep a run-on opening from stalling playback
 
 
 def first_sentence_end(buffer: str):
-    """Return the cut offset for the opening phrase, or 0 to keep buffering."""
-    # A full stop is an unambiguous boundary: cut as soon as two characters exist.
+    """Return the cut offset for the opening phrase, or 0 to keep buffering.
+
+    Lengths are measured on the *visible* text: an [emo:happy] tag is eleven
+    characters long but says nothing, and counting it used to make a two-character
+    fragment look long enough to cut.
+    """
     for match in FIRST_SPLIT_FINAL.finditer(buffer):
-        if match.end() >= 2:
+        if len(strip_emotion(buffer[:match.end()])) >= 2:
             return match.end()
     for match in FIRST_SPLIT_SOFT.finditer(buffer):
-        if match.end() < FIRST_MIN_CHARS:
+        visible = strip_emotion(buffer[:match.end()])
+        if len(visible) < FIRST_MIN_CHARS:
             continue
         following = buffer[match.end():match.end() + 1]
         if following.isdigit():
-            continue          # 1,000 / 3,5 / 版本 1,2 —— never split inside a number
+            continue          # 1,000 / 3,5 —— never split inside a number
         return match.end()
-    if len(buffer) >= FIRST_MAX_CHARS:
-        return FIRST_MAX_CHARS
+    if len(strip_emotion(buffer)) >= FIRST_MAX_CHARS:
+        return len(buffer)
     return 0
 
 
@@ -714,7 +719,7 @@ class Session:
                 print(f'/voice minimax stream failed: {type(exc).__name__} {exc}', flush=True)
                 if generation != self.generation:
                     return
-                await self.send_event(type='notice', text='MiniMax 流式失败，改用完整合成。')
+                await self.send_event(type='notice', text='MiniMax 流式合成失败，改用完整合成。')
         pcm = await self._synthesize(sentence)
         if generation == self.generation:
             await self._emit(pcm)
@@ -740,7 +745,7 @@ class Session:
                     tts_minimax(sentence, self.minimax_key, self.region, self.model, self.voice, emotion), 15)
             except Exception as exc:  # noqa: BLE001
                 print(f'/voice minimax tts failed: {type(exc).__name__} {exc}', flush=True)
-                await self.send_event(type='notice', text='MiniMax 合成失败，改用内置音色。')
+                await self.send_event(type='notice', text='MiniMax 流式合成失败，改用完整合成。')
         try:
             return await asyncio.wait_for(tts_edge(sentence, emotion), 12)
         except Exception as exc:  # noqa: BLE001
