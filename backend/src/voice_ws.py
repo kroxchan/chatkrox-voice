@@ -334,22 +334,40 @@ def clean_asr_text(text: str) -> str:
 
 
 
+def valid_activation_codes():
+    """All codes that may activate an account: env var plus the codes file."""
+    codes = set()
+    env_code = os.getenv('VOICE_ACTIVATION_CODE', '').strip()
+    if env_code:
+        codes.add(env_code)
+    path = os.getenv('VOICE_CODES_FILE', 'D:/livekit-voice/deploy/activation_codes.txt')
+    try:
+        with open(path, encoding='utf-8') as handle:
+            for line in handle:
+                line = line.strip()
+                if line and not line.startswith('#'):
+                    codes.add(line)
+    except OSError:
+        pass
+    return codes
+
+
 async def activate_handler(request):
     """Exchange an activation code for a preconfigured credential bundle.
 
     The bundle lives in a server-side JSON file; keys never ship inside the
     page source. The activation code itself is the credential here.
     """
-    expected = os.getenv('VOICE_ACTIVATION_CODE', '')
+    codes = valid_activation_codes()
     preset_file = os.getenv('VOICE_PRESET_FILE', '')
-    if not expected or not preset_file:
+    if not codes or not preset_file:
         return web.json_response({'error': 'activation_disabled'}, status=503)
     try:
         payload = await request.json()
     except Exception:  # noqa: BLE001
         return web.json_response({'error': 'invalid_request'}, status=400)
     code = str(payload.get('code', '')).strip()
-    if not secrets.compare_digest(code.encode(), expected.encode()):
+    if not code or code not in codes:
         return web.json_response({'error': 'invalid_code'}, status=403)
     try:
         with open(preset_file, encoding='utf-8') as handle:
