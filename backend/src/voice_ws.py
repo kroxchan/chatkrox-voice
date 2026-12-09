@@ -612,6 +612,44 @@ HISTORY_TOOL = {
     },
 }
 
+async def memory_handler(request):
+    """Read or edit one account's memory. Bearer auth is enforced by the middleware."""
+    if request.method == 'GET':
+        account = request.query.get('account', '').strip()
+        if not account.startswith('acct_'):
+            return web.json_response({'error': 'account_required'}, status=400)
+        memory = accounts.load_memory(account)
+        return web.json_response({
+            'facts': memory.get('facts', []),
+            'summaries': memory.get('summaries', [])[-5:],
+        })
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        return web.json_response({'error': 'invalid_request'}, status=400)
+    account = str(payload.get('account', '')).strip()
+    if not account.startswith('acct_'):
+        return web.json_response({'error': 'account_required'}, status=400)
+    action = str(payload.get('action', '')).strip()
+    if action == 'update':
+        key = str(payload.get('k', '')).strip()[:40]
+        value = str(payload.get('v', '')).strip()[:200]
+        if not key or not value:
+            return web.json_response({'error': 'key_value_required'}, status=400)
+        memory = accounts.upsert_fact(account, key, value, source='user')
+        return web.json_response({'ok': True, 'facts': memory.get('facts', [])})
+    if action == 'delete':
+        key = str(payload.get('k', '')).strip()
+        memory = accounts.load_memory(account)
+        memory['facts'] = [f for f in memory.get('facts', []) if f.get('k') != key]
+        accounts.save_memory(account, memory)
+        return web.json_response({'ok': True, 'facts': memory['facts']})
+    if action == 'clear':
+        accounts.save_memory(account, {'facts': [], 'summaries': []})
+        return web.json_response({'ok': True, 'facts': [], 'summaries': []})
+    return web.json_response({'error': 'unknown_action'}, status=400)
+
+
 class Session:
     def __init__(self, ws, config):
         self.ws = ws
