@@ -111,7 +111,13 @@ async def tts_minimax_stream(text, key, region, model, voice, emotion=None):
                     code = (event.get('base_resp') or {}).get('status_code', 0)
                     if code != 0:
                         raise RuntimeError(f'minimax_status_{code}')
-                    hex_audio = (event.get('data') or {}).get('audio')
+                    data = event.get('data') or {}
+                    # status 1 = incremental fragment, status 2 = the finished clip
+                    # *again*, byte-for-byte identical to everything already sent.
+                    # Yielding it plays the whole sentence twice.
+                    if data.get('status') == 2:
+                        continue
+                    hex_audio = data.get('audio')
                     if not hex_audio:
                         continue
                     try:
