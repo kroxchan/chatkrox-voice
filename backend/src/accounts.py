@@ -91,9 +91,9 @@ def upsert_fact(aid, key, value, source='chat'):
     else:
         facts.append({'k': key, 'v': value, 'ts': now, 'hits': 1, 'src': source})
     # cap: keep the most recent / most used 60 facts
-    if len(facts) > 60:
+    if len(facts) > 80:
         facts.sort(key=lambda f: (f.get('hits', 1), f.get('ts', 0)), reverse=True)
-        memory['facts'] = facts[:60]
+        memory['facts'] = facts[:80]
     save_memory(aid, memory)
     return memory
 
