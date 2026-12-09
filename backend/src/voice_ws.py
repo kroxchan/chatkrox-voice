@@ -377,14 +377,14 @@ async def activate_handler(request):
     config = request.app['voice_config']
     account_id = accounts.ensure_account(code, label=str(payload.get('label', ''))[:40])
     print(f'/activate ok account={account_id}', flush=True)
+    # Keys stay server-side: the page only ever learns which account it is.
     return web.json_response({
         'accountId': account_id,
         'accessKey': config.access_key,
-        'deepseekKey': str(preset.get('deepseekKey', ''))[:200],
-        'minimaxKey': str(preset.get('minimaxKey', ''))[:400],
         'voice': str(preset.get('voice', ''))[:200],
         'model': str(preset.get('model', 'speech-2.8-turbo'))[:40],
         'engine': 'minimax' if preset.get('engine') == 'minimax' else 'fast',
+        'keysManaged': True,
     })
 SEARCH_TOOL = {
     'type': 'function',
@@ -666,6 +666,29 @@ async def memory_handler(request):
         accounts.save_memory(account, {'facts': [], 'summaries': []})
         return web.json_response({'ok': True, 'facts': [], 'summaries': []})
     return web.json_response({'error': 'unknown_action'}, status=400)
+
+
+def resolve_account_keys(account_id):
+    """Provider keys for an account: per-account override, else the shared preset."""
+    deepseek_key = ''
+    minimax_key = ''
+    if account_id:
+        try:
+            overrides = accounts.load_memory(account_id).get('keys') or {}
+            deepseek_key = str(overrides.get('deepseekKey', ''))
+            minimax_key = str(overrides.get('minimaxKey', ''))
+        except Exception:  # noqa: BLE001
+            pass
+    if not deepseek_key or not minimax_key:
+        preset_file = os.getenv('VOICE_PRESET_FILE', 'D:/livekit-voice/deploy/preset.json')
+        try:
+            with open(preset_file, encoding='utf-8') as handle:
+                preset = json.load(handle)
+        except (OSError, ValueError):
+            preset = {}
+        deepseek_key = deepseek_key or str(preset.get('deepseekKey', ''))
+        minimax_key = minimax_key or str(preset.get('minimaxKey', ''))
+    return deepseek_key, minimax_key
 
 
 class Session:
@@ -1059,8 +1082,12 @@ async def voice_handler(request):
                 kind = payload.get('type')
                 if kind == 'start':
                     if not config.public or payload.get('access') == config.access_key:
-                        session.deepseek_key = str(payload.get('deepseekKey', ''))[:200]
-                        session.minimax_key = str(payload.get('minimaxKey', ''))[:400]
+                        session.account = str(payload.get('accountId', ''))[:64]
+                        server_deepseek, server_minimax = resolve_account_keys(session.account)
+                        # a key in the frame only wins when the operator pasted one on
+                        # purpose; otherwise the server's own key is used
+                        session.deepseek_key = str(payload.get('deepseekKey') or server_deepseek)[:200]
+                        session.minimax_key = str(payload.get('minimaxKey') or server_minimax)[:400]
                         session.region = payload.get('region', 'cn')
                         session.model = payload.get('model', 'speech-2.8-turbo')
                         session.voice = payload.get('voice', 'Chinese (Mandarin)_Lyrical_Voice')
