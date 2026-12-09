@@ -1,5 +1,9 @@
 # LiveKit Miaoda Voice
 
+## 工程笔记
+
+[docs/engineering-notes.md](docs/engineering-notes.md) 记录了每个技术决策的依据：被否掉的方案、实测数字、以及踩过的坑（首句重复、打断失效、标记污染分句等）。
+
 ## 后端启动模式（livekit / ws / both）
 
 默认 **livekit**；**ws** 只启动 PCM WebSocket 链路，不安装/导入 LiveKit SDK、Silero，不启动 LiveKit Server，首次转写才加载 Whisper；**both** 同时提供两条路线，共享模型和通话容量。详见 [模式、依赖、限制与迁移](docs/backend-modes.md)。
