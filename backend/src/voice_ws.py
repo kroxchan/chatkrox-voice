@@ -630,6 +630,17 @@ HISTORY_TOOL = {
     },
 }
 
+async def account_handler(request):
+    """Identity, today's usage and memory size for one account."""
+    account = request.query.get('account', '').strip()
+    if not account.startswith('acct_'):
+        return web.json_response({'error': 'account_required'}, status=400)
+    try:
+        return web.json_response(accounts.account_summary(account))
+    except Exception as exc:  # noqa: BLE001
+        return web.json_response({'error': 'lookup_failed', 'detail': type(exc).__name__}, status=500)
+
+
 async def memory_handler(request):
     """Read or edit one account's memory. Bearer auth is enforced by the middleware."""
     if request.method == 'GET':
@@ -1049,6 +1060,15 @@ class Session:
             print(f'/voice stt dropped as repeat: {text!r}', flush=True)
             await self.send_event(type='state', state='listening')
             return
+        if self.account:
+            used = accounts.usage_today(self.account)
+            if used >= accounts.DAILY_TURN_LIMIT:
+                print(f'/voice quota exhausted account={self.account} used={used}', flush=True)
+                await self.send_event(type='error', code='daily_limit',
+                                      detail='今天的对话次数用完了，明天再来')
+                await self.send_event(type='state', state='listening')
+                return
+            accounts.bump_usage(self.account)
         self.last_text = text
         await self.send_event(type='final', text=text)
         try:
