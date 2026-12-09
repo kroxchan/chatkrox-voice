@@ -27,6 +27,7 @@ MAX_SEGMENT_S = 25.0
 VPAD_THRESHOLD = 0.012
 NOISE_MIN, NOISE_MAX = 0.006, 0.085   # bounds for the background-level estimate
 NOISE_MULT = 2.4
+TTS_SPEED = float(os.getenv('TTS_SPEED', '1.25'))   # MiniMax accepts 0.5 - 2.0
 AUTH_CLOSE = 1008
 AUTH_GRACE = 8.0        # seconds between connecting and sending `start`                      # gate = max(VPAD_THRESHOLD, noise * NOISE_MULT)
 
@@ -82,7 +83,7 @@ async def tts_minimax_stream(text, key, region, model, voice, emotion=None):
     base = MINIMAX_BASES.get(region, MINIMAX_BASES['cn'])
     payload = {
         'model': model, 'text': text, 'stream': True, 'language_boost': 'Chinese',
-        'voice_setting': {'voice_id': voice, 'speed': 1, 'vol': 1, 'pitch': 0,
+        'voice_setting': {'voice_id': voice, 'speed': TTS_SPEED, 'vol': 1, 'pitch': 0,
                           **({'emotion': emotion} if emotion else {})},
         'audio_setting': {'sample_rate': SR_OUT, 'bitrate': 128000, 'format': 'pcm', 'channel': 1},
     }
@@ -132,7 +133,7 @@ async def tts_minimax(text, key, region, model, voice, emotion=None):
     base = MINIMAX_BASES.get(region, MINIMAX_BASES['cn'])
     payload = {
         'model': model, 'text': text, 'stream': False, 'language_boost': 'Chinese',
-        'voice_setting': {'voice_id': voice, 'speed': 1, 'vol': 1, 'pitch': 0, **({'emotion': emotion} if emotion else {})},
+        'voice_setting': {'voice_id': voice, 'speed': TTS_SPEED, 'vol': 1, 'pitch': 0, **({'emotion': emotion} if emotion else {})},
         'audio_setting': {'sample_rate': SR_OUT, 'bitrate': 128000, 'format': 'mp3', 'channel': 1},
     }
     async with ClientSession(timeout=ClientTimeout(total=25)) as session:
