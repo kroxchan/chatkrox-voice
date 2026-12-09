@@ -540,12 +540,24 @@ const _unlock = $('unlock');
 if (_unlock) { _unlock.onclick = async () => { try { if (playCtx) { await playCtx.resume(); } } catch (e) {} banner('已尝试恢复播放，请再听一次'); }; }
 
 // ---------------------------------------------------------------- app shell
-function switchView(name) {
+function switchView(name, remember = true) {
   document.querySelectorAll('.view').forEach((el) => el.classList.toggle('active', el.id === 'view-' + name));
   document.querySelectorAll('#tabbar button').forEach((el) => el.classList.toggle('active', el.dataset.view === name));
+  if (remember) { try { localStorage.setItem('voice-ws:view', name); } catch (e) {} }
   if (name === 'persona') loadMemory();
   if (name === 'settings') refreshAccountInfo();
 }
+
+// Restore the tab the user was on last time; unconfigured accounts go to settings.
+(function restoreView() {
+  let target = 'home';
+  try {
+    const saved = localStorage.getItem('voice-ws:view');
+    if (saved === 'home' || saved === 'persona' || saved === 'settings') target = saved;
+  } catch (e) {}
+  if (!localStorage.getItem('voice-ws:access')) target = 'settings';
+  switchView(target, false);
+})();
 
 document.querySelectorAll('#tabbar button').forEach((btn) => {
   btn.onclick = () => switchView(btn.dataset.view);
