@@ -41,8 +41,8 @@ SYSTEM_PROMPT = ('你是一个中文语音助手，正在打电话。用口语�
                  '平时的回答不要堆砌标签，像真人说话那样自然。'
                  '用户的话是语音识别出来的，可能带着错字或漏字：先在脑子里按上下文补全它的意思，'
                  '别再反问一遍已经说过的内容。'
-                 '如果整句确实听不出在说什么（只有零碎词、语法不通、和上文完全接不上），'
-                 '不要硬答，用一句「没太听清，你再说一遍？」带过，别编。'
+                 '如果整句确实听不出在说什么（只有零碎词、语法不通、或者和上文完全接不上，'
+                 '像是环境噪音被误识别出来的），不要硬答也不要编，用你自己的说话方式自然地再问一次。'
                  '用户可能分两次说同一件事，后一句是补充说明，要合起来理解。'
                  '遇到现在/今天/最新/多少钱/谁赢了/天气这类实时问题，先调用 web_search 再回答，不要凭记忆编。')
 
@@ -477,37 +477,29 @@ def first_sentence_end(buffer: str):
     return 0
 
 
-FILLER_CHARS = set('嗯啊哦噢额呃呀哎唉诶嘛吧呢哈嘿嗷喔咯喽吖呐嗯呐')
-FILLER_WORDS = ('嗯嗯', '啊啊', '哦哦', '这个这个', '那个那个', '就是说就是说')
-HALLUCINATION = (
-    '字幕由', '字幕提供', '谢谢观看', '谢谢大家观看', '请不吝点赞', '订阅', '转发', '打赏',
-    '明镜与点点', 'amara.org', '字幕组', 'www.', 'http',
-)
+FILLER_CHARS = set('嗯啊哦噢额呃呀哎唉诶嘛吧呢')   # no 哈/嘿: 哈哈哈哈 is real laughter
+FILLER_WORDS = ('嗯嗯', '啊啊', '哦哦', '这个这个', '那个那个')
 
 
 def is_noise_text(text: str) -> bool:
-    """True when a transcript is almost certainly not something a person said."""
+    """True only for transcripts that cannot be speech.
+
+    Deliberately conservative: a repeated character, a phrase like 谢谢观看, or any
+    odd-but-parseable sentence is passed through. Judging those needs the context,
+    which only the model has.
+    """
     stripped = text.strip()
     if len(stripped) <= 1:
         return True
-    # pure punctuation / whitespace
-    if not any(ch.isalnum() or '\u4e00' <= ch <= '\u9fff' for ch in stripped):
-        return True
-    # known ASR hallucinations
-    lowered = stripped.lower()
-    for phrase in HALLUCINATION:
-        if phrase.lower() in lowered:
-            return True
-    # pure filler: at most 6 chars and every char is a filler syllable
-    core = ''.join(ch for ch in stripped if ch not in '，。！？、,.!? \u3002')
+    has_word = any(ch.isalnum() or '\u4e00' <= ch <= '\u9fff' for ch in stripped)
+    if not has_word:
+        return True                      # pure punctuation / whitespace
+    core = ''.join(ch for ch in stripped if ch not in '，。！？、,.!?；;：: \u3002')
     if core and len(core) <= 6 and all(ch in FILLER_CHARS for ch in core):
-        return True
+        return True                      # 嗯嗯 / 啊啊啊 / 哦哦哦
     for word in FILLER_WORDS:
-        if core == word or (len(core) <= 8 and core.startswith(word) and core.count(word) >= 2):
+        if core == word:
             return True
-    # one character repeated
-    if len(core) >= 3 and len(set(core)) == 1:
-        return True
     return False
 
 
