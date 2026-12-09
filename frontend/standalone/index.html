@@ -548,15 +548,20 @@ function switchView(name, remember = true) {
   if (name === 'settings') refreshAccountInfo();
 }
 
-// Restore the tab the user was on last time; unconfigured accounts go to settings.
+// First launch always starts on the call screen; afterwards the last tab is restored.
 (function restoreView() {
   let target = 'home';
+  let seen = false;
   try {
+    seen = localStorage.getItem('voice-ws:seen') === '1';
     const saved = localStorage.getItem('voice-ws:view');
-    if (saved === 'home' || saved === 'persona' || saved === 'settings') target = saved;
+    if (seen && (saved === 'home' || saved === 'persona' || saved === 'settings')) target = saved;
+    localStorage.setItem('voice-ws:seen', '1');
   } catch (e) {}
-  if (!localStorage.getItem('voice-ws:access')) target = 'settings';
   switchView(target, false);
+  if (!seen && !localStorage.getItem('voice-ws:access')) {
+    banner('第一次用：先去「设置」填激活码，再回来点开始通话');
+  }
 })();
 
 document.querySelectorAll('#tabbar button').forEach((btn) => {
@@ -682,7 +687,7 @@ if (_memoryRefresh) _memoryRefresh.onclick = () => loadMemory();
 
 restoreTranscript();
 loadSettings();
-if (!localStorage.getItem(K.ds)) switchView('settings');
+// a missing key is surfaced by the banner at first launch, not by hijacking the tab
 </script>
 </body>
 </html>
