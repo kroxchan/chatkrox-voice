@@ -70,6 +70,55 @@ def decode_to_pcm(raw: bytes) -> bytes:
     return bytes(out)
 
 
+async def tts_minimax_stream(text, key, region, model, voice, emotion=None):
+    """Yield 24 kHz s16le PCM chunks while MiniMax is still synthesising.
+
+    Asking for format='pcm' avoids mp3 framing entirely: every SSE fragment is
+    already raw PCM, so the first fragment can be played the moment it arrives.
+    """
+    base = MINIMAX_BASES.get(region, MINIMAX_BASES['cn'])
+    payload = {
+        'model': model, 'text': text, 'stream': True, 'language_boost': 'Chinese',
+        'voice_setting': {'voice_id': voice, 'speed': 1, 'vol': 1, 'pitch': 0,
+                          **({'emotion': emotion} if emotion else {})},
+        'audio_setting': {'sample_rate': SR_OUT, 'bitrate': 128000, 'format': 'pcm', 'channel': 1},
+    }
+    async with ClientSession(timeout=ClientTimeout(total=30)) as session:
+        async with session.post(base + '/v1/t2a_v2', json=payload,
+                                headers={'Authorization': f'Bearer {key}'}) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f'minimax_http_{resp.status}')
+            # A single PCM fragment can exceed aiohttp's 512 KB line limit, so the
+            # body is split on newlines by hand instead of using readline().
+            pending = b''
+            async for block in resp.content.iter_any():
+                pending += block
+                while b'\n' in pending:
+                    raw_line, pending = pending.split(b'\n', 1)
+                    line = raw_line.strip()
+                    if not line.startswith(b'data:'):
+                        continue
+                    body = line[5:].strip()
+                    if body in (b'', b'[DONE]'):
+                        continue
+                    try:
+                        event = json.loads(body)
+                    except ValueError:
+                        continue
+                    code = (event.get('base_resp') or {}).get('status_code', 0)
+                    if code != 0:
+                        raise RuntimeError(f'minimax_status_{code}')
+                    hex_audio = (event.get('data') or {}).get('audio')
+                    if not hex_audio:
+                        continue
+                    try:
+                        chunk = bytes.fromhex(hex_audio)
+                    except ValueError:
+                        continue
+                    if chunk:
+                        yield chunk
+
+
 async def tts_minimax(text, key, region, model, voice, emotion=None):
     base = MINIMAX_BASES.get(region, MINIMAX_BASES['cn'])
     payload = {
@@ -395,7 +444,7 @@ class Session:
         self.model = 'speech-2.8-turbo'
         self.voice = 'Chinese (Mandarin)_Lyrical_Voice'
         self.persona = ''
-        self.deepseek_model = ''
+        self.deepseek_model = 'deepseek-chat'
         self.tts_engine = 'fast'
         self.session_id = ''
         self.history = []
@@ -406,9 +455,15 @@ class Session:
         self.segment = np.empty(0, dtype=np.int16)
         self.worker: asyncio.Task | None = None
         self.aborted = False
+        self.generation = 0          # bumped on every interrupt/hangup
 
     async def send_event(self, **payload):
         await self.ws.send_str(json.dumps(payload, ensure_ascii=False))
+
+    def abort_turn(self):
+        """Invalidate in-flight synthesis so late audio cannot reach the client."""
+        self.generation += 1
+        self.aborted = True
 
     def reset_buffer(self):
         self.buffer = np.empty(0, dtype=np.int16)
@@ -485,13 +540,14 @@ class Session:
         messages = [{'role': 'system', 'content': (self.persona + '\n' if self.persona else '') + SYSTEM_PROMPT}]
         messages += self.history[-8:]
         messages.append({'role': 'user', 'content': text})
-        model = self.deepseek_model or os.getenv('DEEPSEEK_MODEL', 'deepseek-flash')
+        model = self.deepseek_model or os.getenv('DEEPSEEK_MODEL', 'deepseek-chat')
         print(f'/voice llm request model={model} chars={len(text)}', flush=True)
 
         # Sentences are synthesised concurrently; one sender keeps playback order.
         queue: asyncio.Queue = asyncio.Queue()
         sender = asyncio.create_task(self._send_worker(queue))
         buffer, spoken, first = '', '', True
+        first_sentence = True
         try:
             for round_index in range(2):
                 attachment = ({'tools': [SEARCH_TOOL], 'tool_choice': 'auto'}
@@ -535,7 +591,11 @@ class Session:
                         spoken += clean
                         if clean:
                             await self.send_event(type='assistant_delta', text=clean)
-                        await queue.put(asyncio.create_task(self._synthesize(sentence)))
+                        if first_sentence:
+                            first_sentence = False
+                            await queue.put(('stream', sentence))
+                        else:
+                            await queue.put(('buffered', asyncio.create_task(self._synthesize(sentence))))
                 if calls and not spoke:
                     print(f'/voice tool round {round_index} calls={list(calls)}', flush=True)
                     messages.append({
@@ -572,7 +632,10 @@ class Session:
                 spoken += clean
                 if clean:
                     await self.send_event(type='assistant_delta', text=clean)
-                await queue.put(asyncio.create_task(self._synthesize(buffer)))
+                if first_sentence:
+                    await queue.put(('stream', buffer))
+                else:
+                    await queue.put(('buffered', asyncio.create_task(self._synthesize(buffer))))
             await queue.put(None)
             await sender
         finally:
@@ -584,15 +647,45 @@ class Session:
 
     async def _send_worker(self, queue: asyncio.Queue):
         while True:
-            task = await queue.get()
-            if task is None:
+            item = await queue.get()
+            if item is None:
                 return
+            kind, payload = item
+            generation = self.generation
+            if kind == 'stream':
+                await self._speak_streamed(payload, generation)
+                continue
             try:
-                pcm = await task
+                pcm = await payload
             except Exception as exc:  # noqa: BLE001
                 print(f'/voice tts failed: {type(exc).__name__} {exc}', flush=True)
                 await self.send_event(type='error', code='tts_failed', detail=str(exc)[:160])
                 continue
+            if generation != self.generation:
+                continue
+            await self._emit(pcm)
+
+    async def _speak_streamed(self, sentence: str, generation: int):
+        """Play the opening sentence while MiniMax is still producing it."""
+        emotion, text = take_emotion(sentence)
+        if not text:
+            return
+        if self.minimax_key and self.tts_engine == 'minimax':
+            try:
+                async for chunk in tts_minimax_stream(text, self.minimax_key, self.region,
+                                                      self.model, self.voice, emotion):
+                    if generation != self.generation or self.aborted:
+                        return
+                    if chunk:
+                        await self.ws.send_bytes(chunk)
+                return
+            except Exception as exc:  # noqa: BLE001
+                print(f'/voice minimax stream failed: {type(exc).__name__} {exc}', flush=True)
+                if generation != self.generation:
+                    return
+                await self.send_event(type='notice', text='MiniMax 流式失败，改用完整合成。')
+        pcm = await self._synthesize(sentence)
+        if generation == self.generation:
             await self._emit(pcm)
 
     async def _emit(self, pcm: bytes):
@@ -679,7 +772,7 @@ async def voice_handler(request):
                     else:
                         await session.send_event(type='error', code='access_key_rejected')
                 elif kind == 'interrupt':
-                    session.aborted = True
+                    session.abort_turn()
                     if session.worker and not session.worker.done():
                         session.worker.cancel()
                     session.reset_buffer()
