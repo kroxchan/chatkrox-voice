@@ -383,7 +383,8 @@ async function startCall() {
   const accessKey = (localStorage.getItem('voice-ws:access') || '').trim();
   if (accessKey.length < 32) { switchView('settings'); banner('请先填写后端访问口令。', true); return; }
   const dsKey = (localStorage.getItem(K.ds) || '').trim();
-  if (!/^sk-[A-Za-z0-9_-]{12,120}$/.test(dsKey)) {
+  const serverManaged = !!(localStorage.getItem(K.account) || '');
+  if (!serverManaged && !/^sk-[A-Za-z0-9_-]{12,120}$/.test(dsKey)) {
     switchView('settings');
     banner('请先填写 DeepSeek Key。', true);
     return;
@@ -402,7 +403,7 @@ async function startCall() {
   ws = new WebSocket(scheme + location.host + '/voice');
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => ws.send(JSON.stringify({
-    type: 'start', access: accessKey, deepseekKey: dsKey,
+    type: 'start', access: accessKey, deepseekKey: serverManaged ? '' : dsKey,
     minimaxKey: (localStorage.getItem(K.mm) || '').trim(),
     region: 'cn', model: 'speech-2.8-turbo',
     deepseekModel: (localStorage.getItem(K.model) || 'deepseek-chat'),
