@@ -116,7 +116,7 @@
 </div>
 
 <script>
-const K = { ds: 'voice-ws:deepseek', mm: 'voice-ws:minimax', voice: 'voice-ws:voice', model: 'voice-ws:model', engine: 'voice-ws:engine', persona: 'voice-ws:persona', ttsModel: 'voice-ws:ttsmodel', session: 'voice-ws:session' };
+const K = { ds: 'voice-ws:deepseek', mm: 'voice-ws:minimax', voice: 'voice-ws:voice', model: 'voice-ws:model', engine: 'voice-ws:engine', persona: 'voice-ws:persona', ttsModel: 'voice-ws:ttsmodel', session: 'voice-ws:session', account: 'voice-ws:account' };
 const $ = (id) => document.getElementById(id);
 let ws = null, micCtx = null, playCtx = null, processor = null, stream = null;
 let playing = false, nextPlayTime = 0, sources = [];
@@ -327,6 +327,7 @@ async function startCall() {
     ttsEngine: (localStorage.getItem(K.engine) || 'fast'),
     voice: localStorage.getItem(K.voice) || 'Chinese (Mandarin)_Lyrical_Voice',
     persona: (localStorage.getItem(K.persona) || '').slice(0, 4000),
+    accountId: (localStorage.getItem(K.account) || ''),
     sessionId: (function () { let id = localStorage.getItem(K.session); if (!id) { id = crypto.randomUUID(); localStorage.setItem(K.session, id); } return id; })(),
   }));
   ws.onmessage = (event) => {
@@ -433,6 +434,7 @@ if (_activate) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
       localStorage.setItem('voice-ws:access', data.accessKey || '');
+      if (data.accountId) localStorage.setItem(K.account, data.accountId);
       localStorage.setItem(K.ds, data.deepseekKey || '');
       localStorage.setItem(K.mm, data.minimaxKey || '');
       localStorage.setItem(K.voice, data.voice || 'Chinese (Mandarin)_Lyrical_Voice');
