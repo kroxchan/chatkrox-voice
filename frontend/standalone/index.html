@@ -241,7 +241,9 @@ function loadSettings() {
   $('ds').value = localStorage.getItem(K.ds) || '';
   $('mm').value = localStorage.getItem(K.mm) || '';
   $('voice').value = localStorage.getItem(K.voice) || 'Chinese (Mandarin)_Lyrical_Voice';
-  $('model').value = localStorage.getItem(K.model) || 'deepseek-chat';
+  let savedModel = localStorage.getItem(K.model) || 'deepseek-chat'
+  if (savedModel === 'deepseek-flash') { savedModel = 'deepseek-chat'; localStorage.setItem(K.model, savedModel); }
+  $('model').value = savedModel;
   $('engine').value = localStorage.getItem(K.engine) || 'fast';
   $('ttsModel').value = localStorage.getItem(K.ttsModel) || 'speech-2.8-turbo';
   $('persona').value = localStorage.getItem(K.persona) || '';
