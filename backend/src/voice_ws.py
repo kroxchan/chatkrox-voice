@@ -636,7 +636,7 @@ async def account_handler(request):
     if not account.startswith('acct_'):
         return web.json_response({'error': 'account_required'}, status=400)
     try:
-        return web.json_response(accounts.account_summary(account))
+        return json_utf8(accounts.account_summary(account))
     except Exception as exc:  # noqa: BLE001
         return web.json_response({'error': 'lookup_failed', 'detail': type(exc).__name__}, status=500)
 
@@ -648,7 +648,7 @@ async def memory_handler(request):
         if not account.startswith('acct_'):
             return web.json_response({'error': 'account_required'}, status=400)
         memory = accounts.load_memory(account)
-        return web.json_response({
+        return json_utf8({
             'facts': memory.get('facts', []),
             'summaries': memory.get('summaries', [])[-5:],
         })
@@ -700,6 +700,12 @@ def resolve_account_keys(account_id):
         deepseek_key = deepseek_key or str(preset.get('deepseekKey', ''))
         minimax_key = minimax_key or str(preset.get('minimaxKey', ''))
     return deepseek_key, minimax_key
+
+
+def json_utf8(payload, status=200):
+    """JSON response that keeps Chinese readable instead of escaped codepoints."""
+    return web.json_response(payload, status=status,
+                             dumps=lambda value: json.dumps(value, ensure_ascii=False))
 
 
 class Session:
