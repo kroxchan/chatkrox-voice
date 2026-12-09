@@ -12,6 +12,7 @@ import re
 import secrets
 import time
 
+import accounts
 import av
 import numpy as np
 from aiohttp import ClientSession, ClientTimeout, web
@@ -44,7 +45,10 @@ SYSTEM_PROMPT = ('你是一个中文语音助手，正在打电话。用口语�
                  '如果整句确实听不出在说什么（只有零碎词、语法不通、或者和上文完全接不上，'
                  '像是环境噪音被误识别出来的），不要硬答也不要编，用你自己的说话方式自然地再问一次。'
                  '用户可能分两次说同一件事，后一句是补充说明，要合起来理解。'
-                 '遇到现在/今天/最新/多少钱/谁赢了/天气这类实时问题，先调用 web_search 再回答，不要凭记忆编。')
+                 '遇到现在/今天/最新/多少钱/谁赢了/天气这类实时问题，先调用 web_search 再回答，不要凭记忆编。'
+                 '用户说起「昨天/上次/之前/刚才说过的」某件具体事时，'
+                 '先调用 search_history 查一遍再回答。不要说「我翻一下」然后不查，'
+                 '也不要直接说不知道。')
 
 _whisper = None
 _whisper_lock = asyncio.Lock()
@@ -353,7 +357,10 @@ async def activate_handler(request):
     except (OSError, ValueError):
         return web.json_response({'error': 'preset_missing'}, status=500)
     config = request.app['voice_config']
+    account_id = accounts.ensure_account(code, label=str(payload.get('label', ''))[:40])
+    print(f'/activate ok account={account_id}', flush=True)
     return web.json_response({
+        'accountId': account_id,
         'accessKey': config.access_key,
         'deepseekKey': str(preset.get('deepseekKey', ''))[:200],
         'minimaxKey': str(preset.get('minimaxKey', ''))[:400],
@@ -503,6 +510,99 @@ def is_noise_text(text: str) -> bool:
     return False
 
 
+def load_memory_facts(account_id):
+    if not account_id:
+        return []
+    try:
+        memory = accounts.load_memory(account_id)
+    except Exception:  # noqa: BLE001
+        return []
+    return memory.get('facts', [])
+
+
+def memory_block(account_id):
+    """Text injected into the system prompt: facts first, then the last summary."""
+    if not account_id:
+        return ''
+    try:
+        memory = accounts.load_memory(account_id)
+    except Exception:  # noqa: BLE001
+        return ''
+    lines = []
+    facts = memory.get('facts', [])
+    if facts:
+        lines.append('你记得这个用户的这些情况（自然使用，不要逐条念出来）：')
+        for fact in facts[-40:]:
+            lines.append(f"- {fact.get('k')}：{fact.get('v')}")
+    summaries = memory.get('summaries', [])
+    if summaries:
+        lines.append(f"上次通话（{time.strftime('%m-%d %H:%M', time.localtime(summaries[-1]['ts']))}）：{summaries[-1]['text']}")
+    return '\n'.join(lines)
+
+
+def summarize_turn(account_id, user_text, reply_text, api_key=''):
+    """Background: extract durable facts and a one-line summary. Never blocks a reply."""
+    if not account_id:
+        return
+    try:
+        memory = accounts.load_memory(account_id)
+        known = ', '.join(f"{f['k']}={f['v']}" for f in memory.get('facts', [])[-20:]) or '（无）'
+        prompt = (
+            '从下面这一轮对话里提取关于用户的长期事实，只保留三个月后仍然成立的信息：'
+            '姓名、称呼、喜好、习惯、职业、家人宠物、长期计划。'
+            '不要提取一次性的事（今天吃了什么、临时情绪、天气）。'
+            '输出严格为 JSON：{"facts":[{"k":"简短英文key","v":"中文值"}],"summary":"一句话概括这轮聊了什么"}'
+            '没有可提取的事实就返回 {"facts":[],"summary":"..."}。'
+            f'已经知道的事实：{known}。如果这次的信息与已有 key 冲突，仍然输出新的值。'
+        )
+        import asyncio as _aio
+
+        async def run():
+            client = AsyncOpenAI(api_key=api_key or os.getenv('DEEPSEEK_WORKER_KEY', ''), base_url='https://api.deepseek.com', timeout=20)
+            result = await client.chat.completions.create(
+                model=os.getenv('DEEPSEEK_MEMORY_MODEL', 'deepseek-chat'),
+                messages=[{'role': 'system', 'content': prompt},
+                          {'role': 'user', 'content': f'用户：{user_text}\n助手：{reply_text}'}],
+                temperature=0.2, max_tokens=400)
+            raw = (result.choices[0].message.content or '').strip()
+            start = raw.find('{')
+            end = raw.rfind('}')
+            if start < 0 or end < 0:
+                return
+            data = json.loads(raw[start:end + 1])
+            for fact in data.get('facts', [])[:6]:
+                key = str(fact.get('k', '')).strip()[:32]
+                value = str(fact.get('v', '')).strip()[:120]
+                if key and value:
+                    accounts.upsert_fact(account_id, key, value)
+            summary = str(data.get('summary', '')).strip()[:160]
+            if summary:
+                accounts.add_summary(account_id, summary)
+            print(f'/memory updated account={account_id} facts+{len(data.get("facts", []))}', flush=True)
+
+        _aio.ensure_future(run())
+    except Exception as exc:  # noqa: BLE001
+        print(f'/memory extract failed: {type(exc).__name__}', flush=True)
+
+
+HISTORY_TOOL = {
+    'type': 'function',
+    'function': {
+        'name': 'search_history',
+        'description': ('翻自己过去的通话记录。只要用户提到「昨天/上次/之前/刚才」说过的某件具体事，'
+                        '你必须先调用它查一遍再回答，不要凭印象说「没印象」或「我翻一下」却不查。'
+                        'query 传两三个关键词，不要传整句。'),
+        'parameters': {
+            'type': 'object',
+            'properties': {
+                'query': {'type': 'string', 'description': '关键词，空格分隔，例如「土豆 炖牛肉」'},
+                'days': {'type': 'integer', 'description': '往回查多少天，默认 30，最大 365'},
+            },
+            'required': ['query'],
+        },
+    },
+}
+
 class Session:
     def __init__(self, ws, config):
         self.ws = ws
@@ -616,7 +716,11 @@ class Session:
 
     async def reply(self, text: str):
         client = AsyncOpenAI(api_key=self.deepseek_key, base_url='https://api.deepseek.com', timeout=25)
-        messages = [{'role': 'system', 'content': (self.persona + '\n' if self.persona else '') + SYSTEM_PROMPT}]
+        memory_note = memory_block(self.account)
+        system_text = (self.persona + '\n' if self.persona else '') + SYSTEM_PROMPT
+        if memory_note:
+            system_text += '\n' + memory_note
+        messages = [{'role': 'system', 'content': system_text}]
         messages += self.history[-8:]
         messages.append({'role': 'user', 'content': text})
         model = self.deepseek_model or os.getenv('DEEPSEEK_MODEL', 'deepseek-chat')
@@ -631,9 +735,9 @@ class Session:
         first_sentence = True
         try:
             for round_index in range(2):
-                attachment = ({'tools': [SEARCH_TOOL], 'tool_choice': 'auto'}
+                attachment = ({'tools': [SEARCH_TOOL, HISTORY_TOOL], 'tool_choice': 'auto'}
                               if round_index == 0 else
-                              {'tools': [SEARCH_TOOL], 'tool_choice': 'none'})
+                              {'tools': [SEARCH_TOOL, HISTORY_TOOL], 'tool_choice': 'none'})
                 turn_model = model if round_index == 0 else os.getenv('DEEPSEEK_TOOL_MODEL', 'deepseek-chat')
                 stream = await asyncio.wait_for(client.chat.completions.create(
                     model=turn_model, messages=messages, stream=True, **attachment), 25)
@@ -696,10 +800,26 @@ class Session:
                     # adds anything the first result did not already cover.
                     for index, slot in list(calls.items())[:1]:
                         try:
-                            query = json.loads(slot['args'] or '{}').get('query', '')
+                            args = json.loads(slot['args'] or '{}')
                         except ValueError:
-                            query = ''
-                        answer = await web_search(query)
+                            args = {}
+                        name = slot.get('name') or ''
+                        if name == 'search_history':
+                            if not self.account:
+                                answer = '（这个账号没有历史记录）'
+                            else:
+                                words = str(args.get('query', '')).replace('，', ' ').split()
+                                days = max(1, min(365, int(args.get('days') or 30)))
+                                hits = accounts.search_history(self.account, words, days=days)
+                                if hits:
+                                    answer = '\n'.join(
+                                        f"- {h['when']} {'我' if h['role'] == 'user' else '你'}：{h['text'][:120]}"
+                                        for h in hits)
+                                else:
+                                    answer = '（没查到相关记录）'
+                            print(f'/voice history q={args.get("query")!r}', flush=True)
+                        else:
+                            answer = await web_search(str(args.get('query', '')))
                         messages.append({'role': 'tool',
                                          'tool_call_id': slot['id'] or f'call_{index}',
                                          'content': answer})
@@ -732,6 +852,13 @@ class Session:
             self.history.append({'role': 'user', 'content': text})
             self.history.append({'role': 'assistant', 'content': spoken})
             print(f'/voice llm done chars={len(spoken)}', flush=True)
+            if self.account:
+                try:
+                    accounts.append_message(self.account, 'user', strip_emotion(text))
+                    accounts.append_message(self.account, 'assistant', strip_emotion(spoken))
+                    summarize_turn(self.account, strip_emotion(text), strip_emotion(spoken), self.deepseek_key)
+                except Exception as exc:  # noqa: BLE001
+                    print(f'/memory persist failed: {type(exc).__name__}', flush=True)
         else:
             print(f'/voice llm aborted, history untouched (spoken={len(spoken)})', flush=True)
 
@@ -873,7 +1000,9 @@ async def voice_handler(request):
                         session.deepseek_model = str(payload.get('deepseekModel', ''))[:80]
                         session.tts_engine = 'minimax' if payload.get('ttsEngine') == 'minimax' else 'fast'
                         session.session_id = str(payload.get('sessionId', ''))[:64]
+                        session.account = str(payload.get('accountId', ''))[:64]
                         session.history = load_history(session.session_id)
+                        session.memory_facts = load_memory_facts(session.account)
                         session.reset_buffer()
                         authenticated = True
                         await session.send_event(type='ready')
