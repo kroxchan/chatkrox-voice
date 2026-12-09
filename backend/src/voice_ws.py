@@ -533,7 +533,12 @@ def memory_block(account_id):
     if facts:
         lines.append('你记得这个用户的这些情况（自然使用，不要逐条念出来）：')
         for fact in facts[-40:]:
-            lines.append(f"- {fact.get('k')}：{fact.get('v')}")
+            key = str(fact.get('k', ''))
+            value = str(fact.get('v', ''))
+            if key.startswith('relation_'):
+                lines.append(f"- {key[len('relation_'):]}：{value}")
+            else:
+                lines.append(f"- {key}：{value}")
     summaries = memory.get('summaries', [])
     if summaries:
         lines.append(f"上次通话（{time.strftime('%m-%d %H:%M', time.localtime(summaries[-1]['ts']))}）：{summaries[-1]['text']}")
@@ -549,11 +554,15 @@ def summarize_turn(account_id, user_text, reply_text, api_key=''):
         known = ', '.join(f"{f['k']}={f['v']}" for f in memory.get('facts', [])[-20:]) or '（无）'
         prompt = (
             '从下面这一轮对话里提取关于用户的长期事实，只保留三个月后仍然成立的信息：'
-            '姓名、称呼、喜好、习惯、职业、家人宠物、长期计划。'
-            '不要提取一次性的事（今天吃了什么、临时情绪、天气）。'
-            '输出严格为 JSON：{"facts":[{"k":"简短英文key","v":"中文值"}],"summary":"一句话概括这轮聊了什么"}'
+            '姓名、称呼、喜好、习惯、职业、家人宠物、长期计划，'
+            '以及人际关系——同事、朋友、老板、邻居、家人，'
+            '每个人用独立的 key：relation_<名字>，value 写清关系和他/她的特征，'
+            '例如 {"k":"relation_老王","v":"同事，做前端的，经常加班"}。'
+            '不要提取一次性的事（今天吃了什么、临时情绪、天气、某次具体对话）。'
+            '输出严格为 JSON：{"facts":[{"k":"简短英文key或relation_名字","v":"中文值"}],"summary":"一句话概括这轮聊了什么"}'
             '没有可提取的事实就返回 {"facts":[],"summary":"..."}。'
             f'已经知道的事实：{known}。如果这次的信息与已有 key 冲突，仍然输出新的值。'
+            '同一个人再次出现时沿用同一个 relation_<名字> key，把新信息合并进 value。'
         )
         import asyncio as _aio
 
