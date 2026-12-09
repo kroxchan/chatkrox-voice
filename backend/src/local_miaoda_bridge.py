@@ -323,6 +323,10 @@ async def run():
     app.router.add_route('GET', '/voice', voice_handler)
     from voice_ws import activate_handler
     app.router.add_route('POST', '/activate', activate_handler)
+    from voice_ws import memory_handler
+    app.router.add_route('GET', '/memory', memory_handler)
+    app.router.add_route('POST', '/memory', memory_handler)
+    app.router.add_route('OPTIONS', '/memory', memory_handler)
     app.router.add_route('OPTIONS', '/activate', activate_handler)
     import asyncio as _asyncio
     from voice_ws import warmup as _voice_warmup
