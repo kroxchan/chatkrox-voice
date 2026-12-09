@@ -29,7 +29,8 @@ NOISE_MIN, NOISE_MAX = 0.006, 0.085   # bounds for the background-level estimate
 NOISE_MULT = 2.4                      # gate = max(VPAD_THRESHOLD, noise * NOISE_MULT)
 
 MINIMAX_BASES = {'cn': 'https://api.minimaxi.com', 'global': 'https://api.minimax.io'}
-SYSTEM_PROMPT = ('你是一个中文语音助手，正在打电话。用口语回答，最多两句，每句不超过二十个字，不要列表、不要 Markdown、不要旁白。'
+SYSTEM_PROMPT = ('你是一个中文语音助手，正在打电话。用口语回答，可以说二到四句，每句不超过二十字，'
+                 '像真人聊天那样连着说，不要列表、不要 Markdown、不要旁白。'
                  '你的回答会被直接朗读，所以可以自然地带上语气：'
                  '1) 每句开头加情绪标记，只能是 happy / sad / angry / surprised / calm / fearful 之一，格式严格为 [emo:happy]，只有情绪明显时才加；'
                  '2) 句中可插入语气词标签 (laughs) 笑、(sighs) 叹气、(emm) 嗯、(breath) 换气，最多每两句一个，不要滥用；'
@@ -433,6 +434,30 @@ async def web_search(query, limit=4):
     return '\n'.join(items) if items else '（没有找到相关结果）'
 
 
+FIRST_SPLIT_FINAL = re.compile(r'[。！？!?；;\n]')
+FIRST_SPLIT_SOFT = re.compile(r'[，,、；;]')
+FIRST_MIN_CHARS = 6      # do not split "嗯，" into its own utterance
+FIRST_MAX_CHARS = 42     # keep a run-on opening from stalling playback
+
+
+def first_sentence_end(buffer: str):
+    """Return the cut offset for the opening phrase, or 0 to keep buffering."""
+    # A full stop is an unambiguous boundary: cut as soon as two characters exist.
+    for match in FIRST_SPLIT_FINAL.finditer(buffer):
+        if match.end() >= 2:
+            return match.end()
+    for match in FIRST_SPLIT_SOFT.finditer(buffer):
+        if match.end() < FIRST_MIN_CHARS:
+            continue
+        following = buffer[match.end():match.end() + 1]
+        if following.isdigit():
+            continue          # 1,000 / 3,5 / 版本 1,2 —— never split inside a number
+        return match.end()
+    if len(buffer) >= FIRST_MAX_CHARS:
+        return FIRST_MAX_CHARS
+    return 0
+
+
 class Session:
     def __init__(self, ws, config):
         self.ws = ws
@@ -582,10 +607,14 @@ class Session:
                         await self.send_event(type='state', state='speaking')
                     buffer += piece
                     while True:
-                        match = re.search(r'[。！？!?；;\n]', buffer)
-                        if not match:
+                        if first_sentence:
+                            end = first_sentence_end(buffer)
+                        else:
+                            match = FIRST_SPLIT_FINAL.search(buffer)
+                            end = match.end() if match else 0
+                        if not end:
                             break
-                        sentence, buffer = buffer[:match.end()], buffer[match.end():]
+                        sentence, buffer = buffer[:end], buffer[end:]
                         # Whole sentences keep tag stripping from splitting a marker.
                         clean = strip_emotion(sentence)
                         spoken += clean
@@ -607,7 +636,9 @@ class Session:
                             for index, slot in calls.items()
                         ],
                     })
-                    for index, slot in calls.items():
+                    # One search per turn: a second query doubles the wait and rarely
+                    # adds anything the first result did not already cover.
+                    for index, slot in list(calls.items())[:1]:
                         try:
                             query = json.loads(slot['args'] or '{}').get('query', '')
                         except ValueError:
@@ -623,7 +654,7 @@ class Session:
                                                 '温度、比分、人名）直接用一句口语说出来，'
                                                 '例如「国行 256G 是 9999 起」。'
                                                 '即使信息不完整，也要把看到的部分说出来，'
-                                                '不要说「没查到」「不确定」「搜不到」。'
+                                                '可以用两三句把查到的说清楚，不要一句话打发。'
                                                 '不要复述搜索关键词，不要只列名词。'})
                     continue
                 break
@@ -743,7 +774,7 @@ class Session:
 
 async def voice_handler(request):
     config = request.app['voice_config']
-    ws = web.WebSocketResponse(heartbeat=25, max_msg_size=4 * 1024 * 1024)
+    ws = web.WebSocketResponse(heartbeat=25, max_msg_size=64 * 1024)
     await ws.prepare(request)
     session = Session(ws, config)
     try:
