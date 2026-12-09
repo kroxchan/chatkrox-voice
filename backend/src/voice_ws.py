@@ -626,6 +626,9 @@ class Session:
         self.deepseek_model = 'deepseek-chat'
         self.tts_engine = 'fast'
         self.session_id = ''
+        self.last_text = ''
+        self.account = ''
+        self.memory_facts = []
         self.history = []
         self.buffer = np.empty(0, dtype=np.int16)
         self.speaking = False
