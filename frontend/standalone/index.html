@@ -362,7 +362,14 @@ async function startCall() {
       enqueuePcm(event.data);
     }
   };
-  ws.onclose = () => { if ($('call').classList.contains('hangup')) hangup(); };
+  ws.onclose = (event) => {
+    if (event && event.code === 1008) {
+      banner('连接被拒绝：口令不对或连接超时，去设置里检查一下', true);
+      if ($('call').classList.contains('hangup')) hangup();
+      return;
+    }
+    if ($('call').classList.contains('hangup')) hangup();
+  };
   ws.onerror = () => { if (ws && ws.readyState !== 1) banner('连接语音服务失败：' + location.host + '（检查网络或证书）', true); };
 
   micCtx = new AudioContext({ sampleRate: 16000 });
