@@ -503,6 +503,15 @@ class Session:
         """Invalidate in-flight synthesis so late audio cannot reach the client."""
         self.generation += 1
         self.aborted = True
+        queue = getattr(self, 'tts_queue', None)
+        if queue is not None:
+            while not queue.empty():
+                try:
+                    item = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                if item and len(item) >= 2 and item[0] == 'buffered' and not item[1].done():
+                    item[1].cancel()
 
     def reset_buffer(self):
         self.buffer = np.empty(0, dtype=np.int16)
@@ -583,7 +592,9 @@ class Session:
         print(f'/voice llm request model={model} chars={len(text)}', flush=True)
 
         # Sentences are synthesised concurrently; one sender keeps playback order.
+        turn_generation = self.generation
         queue: asyncio.Queue = asyncio.Queue()
+        self.tts_queue = queue
         sender = asyncio.create_task(self._send_worker(queue))
         buffer, spoken, first = '', '', True
         first_sentence = True
@@ -636,9 +647,9 @@ class Session:
                             await self.send_event(type='assistant_delta', text=clean)
                         if first_sentence:
                             first_sentence = False
-                            await queue.put(('stream', sentence))
+                            await queue.put(('stream', sentence, turn_generation))
                         else:
-                            await queue.put(('buffered', asyncio.create_task(self._synthesize(sentence))))
+                            await queue.put(('buffered', asyncio.create_task(self._synthesize(sentence)), turn_generation))
                 if calls and not spoke:
                     print(f'/voice tool round {round_index} calls={list(calls)}', flush=True)
                     messages.append({
@@ -678,25 +689,32 @@ class Session:
                 if clean:
                     await self.send_event(type='assistant_delta', text=clean)
                 if first_sentence:
-                    await queue.put(('stream', buffer))
+                    await queue.put(('stream', buffer, turn_generation))
                 else:
-                    await queue.put(('buffered', asyncio.create_task(self._synthesize(buffer))))
+                    await queue.put(('buffered', asyncio.create_task(self._synthesize(buffer)), turn_generation))
             await queue.put(None)
             await sender
         finally:
             if not sender.done():
                 sender.cancel()
-        self.history.append({'role': 'user', 'content': text})
-        self.history.append({'role': 'assistant', 'content': spoken})
-        print(f'/voice llm done chars={len(spoken)}', flush=True)
+        if self.generation == turn_generation and spoken:
+            self.history.append({'role': 'user', 'content': text})
+            self.history.append({'role': 'assistant', 'content': spoken})
+            print(f'/voice llm done chars={len(spoken)}', flush=True)
+        else:
+            print(f'/voice llm aborted, history untouched (spoken={len(spoken)})', flush=True)
 
     async def _send_worker(self, queue: asyncio.Queue):
         while True:
             item = await queue.get()
             if item is None:
                 return
-            kind, payload = item
-            generation = self.generation
+            kind, payload, generation = item
+            if generation != self.generation:
+                # A newer turn has taken over; drop this audio without sending it.
+                if kind == 'buffered' and not payload.done():
+                    payload.cancel()
+                continue
             if kind == 'stream':
                 await self._speak_streamed(payload, generation)
                 continue
@@ -706,9 +724,7 @@ class Session:
                 print(f'/voice tts failed: {type(exc).__name__} {exc}', flush=True)
                 await self.send_event(type='error', code='tts_failed', detail=str(exc)[:160])
                 continue
-            if generation != self.generation:
-                continue
-            await self._emit(pcm)
+            await self._emit(pcm, generation)
 
     async def _speak_streamed(self, sentence: str, generation: int):
         """Play the opening sentence while MiniMax is still producing it."""
@@ -730,16 +746,17 @@ class Session:
                     return
                 await self.send_event(type='notice', text='MiniMax 流式合成失败，改用完整合成。')
         pcm = await self._synthesize(sentence)
-        if generation == self.generation:
-            await self._emit(pcm)
+        await self._emit(pcm, generation)
 
-    async def _emit(self, pcm: bytes):
+    async def _emit(self, pcm: bytes, generation: int | None = None):
         if not pcm:
             return
+        if generation is None:
+            generation = self.generation
         # 400 ms frames: fewer round trips through the tunnel, smoother playback
         step = int(SR_OUT * 0.4) * 2
         for offset in range(0, len(pcm), step):
-            if self.aborted:
+            if generation != self.generation:
                 return
             await self.ws.send_bytes(pcm[offset:offset + step])
 
