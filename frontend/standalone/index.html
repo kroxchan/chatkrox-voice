@@ -107,7 +107,7 @@
     <button id="query" type="button" style="margin-top:8px;padding:11px;border-radius:11px;border:1px solid #2a2a2e;background:#1c1c1f;color:#f2f2f2;font-size:14px;">查询可用声音</button>
     <select id="voiceList" style="margin-top:8px;display:none"></select>
     <label>DeepSeek 模型</label>
-    <input id="model" value="deepseek-flash">
+    <input id="model" value="deepseek-chat">
     <p class="hint">Key 保存在本设备的 localStorage，关闭标签页、重启浏览器都不用重填。公用电脑用完请点下面的「清除本机保存的 Key」。</p>
     <div class="row"><button id="panelClose" type="button">取消</button><button id="panelSave" type="button">保存</button></div>
     <button id="newSession" type="button" style="margin-top:14px;padding:11px;border-radius:11px;border:1px solid #2a2a2e;background:none;color:#f2f2f2;font-size:14px;">开始新会话（清空上下文）</button>
@@ -241,7 +241,7 @@ function loadSettings() {
   $('ds').value = localStorage.getItem(K.ds) || '';
   $('mm').value = localStorage.getItem(K.mm) || '';
   $('voice').value = localStorage.getItem(K.voice) || 'Chinese (Mandarin)_Lyrical_Voice';
-  $('model').value = localStorage.getItem(K.model) || 'deepseek-flash';
+  $('model').value = localStorage.getItem(K.model) || 'deepseek-chat';
   $('engine').value = localStorage.getItem(K.engine) || 'fast';
   $('ttsModel').value = localStorage.getItem(K.ttsModel) || 'speech-2.8-turbo';
   $('persona').value = localStorage.getItem(K.persona) || '';
@@ -253,7 +253,7 @@ $('panelSave').onclick = () => {
   localStorage.setItem(K.ds, $('ds').value.trim());
   localStorage.setItem(K.mm, $('mm').value.trim());
   localStorage.setItem(K.voice, $('voice').value.trim() || 'Chinese (Mandarin)_Lyrical_Voice');
-  localStorage.setItem(K.model, $('model').value.trim() || 'deepseek-flash');
+  localStorage.setItem(K.model, $('model').value.trim() || 'deepseek-chat');
   localStorage.setItem(K.engine, $('engine').value || 'fast');
   localStorage.setItem(K.ttsModel, $('ttsModel').value || 'speech-2.8-turbo');
   localStorage.setItem(K.persona, ($('persona').value || '').slice(0, 4000));
@@ -323,7 +323,7 @@ async function startCall() {
     type: 'start', access: accessKey, deepseekKey: dsKey,
     minimaxKey: (localStorage.getItem(K.mm) || '').trim(),
     region: 'cn', model: 'speech-2.8-turbo',
-    deepseekModel: (localStorage.getItem(K.model) || 'deepseek-flash'),
+    deepseekModel: (localStorage.getItem(K.model) || 'deepseek-chat'),
     ttsEngine: (localStorage.getItem(K.engine) || 'fast'),
     voice: localStorage.getItem(K.voice) || 'Chinese (Mandarin)_Lyrical_Voice',
     persona: (localStorage.getItem(K.persona) || '').slice(0, 4000),
