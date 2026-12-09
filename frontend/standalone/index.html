@@ -157,9 +157,9 @@
     <button id="activate" type="button" style="margin-top:8px;padding:11px;border-radius:11px;border:none;background:#f2f2f2;color:#0b0b0c;font-weight:600;font-size:15px;">激活</button>
     <label>后端访问口令</label>
     <input id="access" type="password" placeholder="48 位访问口令" autocomplete="off">
-    <label>DeepSeek Key（必填）</label>
+    <label>DeepSeek Key（可选 · 留空用服务商托管）</label>
     <input id="ds" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
-    <label>MiniMax Key（可选，留空用内置中文音色）</label>
+    <label>MiniMax Key（可选 · 留空用服务商托管）</label>
     <input id="mm" type="password" placeholder="可选" autocomplete="off" spellcheck="false">
     <label>语音引擎</label>
     <select id="engine"><option value="fast">内置音色 · 响应更快</option><option value="minimax">MiniMax 音色 · 更像真人</option></select>
@@ -178,7 +178,7 @@
     <select id="voiceList" style="margin-top:8px;display:none"></select>
     <label>DeepSeek 模型</label>
     <input id="model" value="deepseek-chat">
-    <p class="hint">Key 保存在本设备的 localStorage，关闭标签页、重启浏览器都不用重填。公用电脑用完请点下面的「清除本机保存的 Key」。</p>
+    <p class="hint">激活后 Key 由服务端托管，不会下发到这台设备，也不用你自己填。下面两个 Key 输入框只在你想用自己的额度时才需要填。</p>
     <div class="row-actions"><button id="panelSave" type="button" class="primary">保存</button></div>
     <div class="section-title"><span>账号</span></div>
     <div id="accountInfo" class="hint">还没激活</div>
@@ -516,8 +516,9 @@ if (_activate) {
       if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
       localStorage.setItem('voice-ws:access', data.accessKey || '');
       if (data.accountId) localStorage.setItem(K.account, data.accountId);
-      localStorage.setItem(K.ds, data.deepseekKey || '');
-      localStorage.setItem(K.mm, data.minimaxKey || '');
+      // Keys live on the server now; clear anything an older version left behind.
+      localStorage.removeItem(K.ds);
+      localStorage.removeItem(K.mm);
       localStorage.setItem(K.voice, data.voice || 'Chinese (Mandarin)_Lyrical_Voice');
       localStorage.setItem(K.ttsModel, data.model || 'speech-2.8-turbo');
       localStorage.setItem(K.engine, data.engine || 'minimax');
