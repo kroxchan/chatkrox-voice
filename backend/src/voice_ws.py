@@ -26,7 +26,9 @@ SILENCE_HANG_S = 1.0
 MAX_SEGMENT_S = 25.0
 VPAD_THRESHOLD = 0.012
 NOISE_MIN, NOISE_MAX = 0.006, 0.085   # bounds for the background-level estimate
-NOISE_MULT = 2.4                      # gate = max(VPAD_THRESHOLD, noise * NOISE_MULT)
+NOISE_MULT = 2.4
+AUTH_CLOSE = 1008
+AUTH_GRACE = 8.0        # seconds between connecting and sending `start`                      # gate = max(VPAD_THRESHOLD, noise * NOISE_MULT)
 
 MINIMAX_BASES = {'cn': 'https://api.minimaxi.com', 'global': 'https://api.minimax.io'}
 SYSTEM_PROMPT = ('你是一个中文语音助手，正在打电话。用口语回答，可以说二到四句，每句不超过二十字，'
@@ -782,8 +784,14 @@ async def voice_handler(request):
     ws = web.WebSocketResponse(heartbeat=25, max_msg_size=64 * 1024)
     await ws.prepare(request)
     session = Session(ws, config)
+    authenticated = not config.public      # private mode trusts the bearer middleware
+    auth_deadline = time.monotonic() + AUTH_GRACE
     try:
         async for message in ws:
+            if not authenticated and time.monotonic() > auth_deadline:
+                print('/voice closed: no start before deadline', flush=True)
+                await ws.close(code=AUTH_CLOSE, message=b'auth_timeout')
+                break
             if message.type == web.WSMsgType.TEXT:
                 try:
                     payload = json.loads(message.data)
@@ -803,10 +811,13 @@ async def voice_handler(request):
                         session.session_id = str(payload.get('sessionId', ''))[:64]
                         session.history = load_history(session.session_id)
                         session.reset_buffer()
+                        authenticated = True
                         await session.send_event(type='ready')
                         await session.send_event(type='state', state='listening')
                     else:
                         await session.send_event(type='error', code='access_key_rejected')
+                        await ws.close(code=AUTH_CLOSE, message=b'access_key_rejected')
+                        break
                 elif kind == 'interrupt':
                     session.abort_turn()
                     if session.worker and not session.worker.done():
@@ -816,6 +827,10 @@ async def voice_handler(request):
                 elif kind == 'ping':
                     await session.send_event(type='pong')
             elif message.type == web.WSMsgType.BINARY:
+                if not authenticated:
+                    print('/voice closed: binary before start', flush=True)
+                    await ws.close(code=AUTH_CLOSE, message=b'not_authenticated')
+                    break
                 segment = session.feed(message.data)
                 if segment:
                     if session.worker and not session.worker.done():
