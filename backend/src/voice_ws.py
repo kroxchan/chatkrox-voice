@@ -39,6 +39,11 @@ SYSTEM_PROMPT = ('你是一个中文语音助手，正在打电话。用口语�
                  '2) 句中可插入语气词标签 (laughs) 笑、(sighs) 叹气、(emm) 嗯、(breath) 换气，最多每两句一个，不要滥用；'
                  '3) 需要停顿时用 <#0.3#>（单位秒，最大 0.5）。'
                  '平时的回答不要堆砌标签，像真人说话那样自然。'
+                 '用户的话是语音识别出来的，可能带着错字或漏字：先在脑子里按上下文补全它的意思，'
+                 '别再反问一遍已经说过的内容。'
+                 '如果整句确实听不出在说什么（只有零碎词、语法不通、和上文完全接不上），'
+                 '不要硬答，用一句「没太听清，你再说一遍？」带过，别编。'
+                 '用户可能分两次说同一件事，后一句是补充说明，要合起来理解。'
                  '遇到现在/今天/最新/多少钱/谁赢了/天气这类实时问题，先调用 web_search 再回答，不要凭记忆编。')
 
 _whisper = None
@@ -472,6 +477,40 @@ def first_sentence_end(buffer: str):
     return 0
 
 
+FILLER_CHARS = set('嗯啊哦噢额呃呀哎唉诶嘛吧呢哈嘿嗷喔咯喽吖呐嗯呐')
+FILLER_WORDS = ('嗯嗯', '啊啊', '哦哦', '这个这个', '那个那个', '就是说就是说')
+HALLUCINATION = (
+    '字幕由', '字幕提供', '谢谢观看', '谢谢大家观看', '请不吝点赞', '订阅', '转发', '打赏',
+    '明镜与点点', 'amara.org', '字幕组', 'www.', 'http',
+)
+
+
+def is_noise_text(text: str) -> bool:
+    """True when a transcript is almost certainly not something a person said."""
+    stripped = text.strip()
+    if len(stripped) <= 1:
+        return True
+    # pure punctuation / whitespace
+    if not any(ch.isalnum() or '\u4e00' <= ch <= '\u9fff' for ch in stripped):
+        return True
+    # known ASR hallucinations
+    lowered = stripped.lower()
+    for phrase in HALLUCINATION:
+        if phrase.lower() in lowered:
+            return True
+    # pure filler: at most 6 chars and every char is a filler syllable
+    core = ''.join(ch for ch in stripped if ch not in '，。！？、,.!? \u3002')
+    if core and len(core) <= 6 and all(ch in FILLER_CHARS for ch in core):
+        return True
+    for word in FILLER_WORDS:
+        if core == word or (len(core) <= 8 and core.startswith(word) and core.count(word) >= 2):
+            return True
+    # one character repeated
+    if len(core) >= 3 and len(set(core)) == 1:
+        return True
+    return False
+
+
 class Session:
     def __init__(self, ws, config):
         self.ws = ws
@@ -792,6 +831,15 @@ class Session:
         if not text:
             await self.send_event(type='state', state='listening')
             return
+        if is_noise_text(text):
+            print(f'/voice stt dropped as noise: {text!r}', flush=True)
+            await self.send_event(type='state', state='listening')
+            return
+        if text == self.last_text:
+            print(f'/voice stt dropped as repeat: {text!r}', flush=True)
+            await self.send_event(type='state', state='listening')
+            return
+        self.last_text = text
         await self.send_event(type='final', text=text)
         try:
             await self.reply(text)
