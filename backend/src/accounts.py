@@ -230,8 +230,10 @@ def set_account_tier(account_id, tier='full', days=0):
     if entry is None:
         return False
     entry['tier'] = tier
-    if days:
+    if days and days > 0:
         entry['expires'] = int(time.time()) + days * 86400
+    else:
+        entry.pop('expires', None)      #永久
     accounts[account_id] = entry
     _save_json(ACCOUNTS, accounts)
     return True
