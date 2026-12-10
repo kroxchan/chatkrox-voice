@@ -636,7 +636,11 @@ async def account_handler(request):
     if not account.startswith('acct_'):
         return web.json_response({'error': 'account_required'}, status=400)
     try:
-        return json_utf8(accounts.account_summary(account))
+        info = accounts.account_summary(account)
+        info['tier'] = accounts.account_tier(account)
+        info['dailyLimit'] = accounts.account_limit(account)
+        info['expired'] = accounts.account_expired(account)
+        return json_utf8(info)
     except Exception as exc:  # noqa: BLE001
         return web.json_response({'error': 'lookup_failed', 'detail': type(exc).__name__}, status=500)
 
@@ -1067,11 +1071,18 @@ class Session:
             await self.send_event(type='state', state='listening')
             return
         if self.account:
+            if accounts.account_expired(self.account):
+                print(f'/voice expired account={self.account}', flush=True)
+                await self.send_event(type='error', code='trial_expired',
+                                      detail='这个体验码已经到期了')
+                await self.send_event(type='state', state='listening')
+                return
+            limit = accounts.account_limit(self.account)
             used = accounts.usage_today(self.account)
-            if used >= accounts.DAILY_TURN_LIMIT:
-                print(f'/voice quota exhausted account={self.account} used={used}', flush=True)
+            if used >= limit:
+                print(f'/voice quota exhausted account={self.account} used={used}/{limit}', flush=True)
                 await self.send_event(type='error', code='daily_limit',
-                                      detail='今天的对话次数用完了，明天再来')
+                                      detail=f'今天的次数用完了（{used}/{limit}），明天再来')
                 await self.send_event(type='state', state='listening')
                 return
             accounts.bump_usage(self.account)
