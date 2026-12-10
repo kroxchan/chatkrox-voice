@@ -236,7 +236,7 @@ def strip_emotion(text: str) -> str:
     cleaned = ANY_TAG_RE.sub('', PAUSE_RE.sub('', PROSODY_RE.sub('', EMOTION_RE.sub('', text or ''))))
     return DSML_RE.sub('', cleaned).strip()
 
-HISTORY_MAX_TURNS = 8       # four user/assistant exchanges per call
+HISTORY_MAX_TURNS = 40      # twenty exchanges; the window the model actually sees
 HISTORY_MAX_SESSIONS = 200  # LRU cap; entries never expire by time
 HISTORY_FILE = os.getenv('CHAT_HISTORY_FILE', 'D:/livekit-voice/deploy/state/chat_history.json')
 _session_history = {}
@@ -793,16 +793,6 @@ def emit_metrics(account, **fields):
         accounts.log_turn(account, **fields)
 
 
-STALL_PHRASES = ('稍等', '等一下', '我查一下', '马上', '正在查', '还没出结果', '给我几秒', '等我查')
-
-
-def looks_like_stall(spoken: str) -> bool:
-    """True when the model promised to look something up instead of looking."""
-    if len(spoken) > 60:
-        return False
-    return any(phrase in spoken for phrase in STALL_PHRASES)
-
-
 class Session:
     def __init__(self, ws, config):
         self.ws = ws
@@ -924,7 +914,7 @@ class Session:
         if memory_note:
             system_text += '\n' + memory_note
         messages = [{'role': 'system', 'content': system_text}]
-        messages += self.history[-8:]
+        messages += self.history[-HISTORY_MAX_TURNS:]
         messages.append({'role': 'user', 'content': text})
         model = self.deepseek_model or os.getenv('DEEPSEEK_MODEL', 'deepseek-chat')
         print(f'/voice llm request model={model} chars={len(text)}', flush=True)
@@ -937,6 +927,7 @@ class Session:
         buffer, spoken, first = '', '', True
         first_sentence = True
         tool_used = False
+        tools_used = []
         try:
             for round_index in range(2):
                 attachment = ({'tools': [SEARCH_TOOL, HISTORY_TOOL], 'tool_choice': 'auto'}
@@ -1012,6 +1003,7 @@ class Session:
                         except ValueError:
                             args = {}
                         name = slot.get('name') or ''
+                        tools_used.append(f"{name or 'web_search'}({args.get('query', '')})")
                         if name == 'search_history':
                             if not self.account:
                                 answer = '（这个账号没有历史记录）'
@@ -1052,63 +1044,43 @@ class Session:
                 else:
                     await queue.put(('buffered', asyncio.create_task(self._synthesize(buffer)), turn_generation))
 
-            # The model promised to look something up but never called the tool.
-            # Run the search ourselves and let it answer for real, instead of
-            # leaving the user waiting for a result that will never arrive.
-            if looks_like_stall(spoken) and not tool_used:
-                print('/voice stall detected, running a forced search', flush=True)
-                forced = await web_search(text, 4, self.tavily_key)
-                messages.append({'role': 'system',
-                                 'content': '你刚才说要查但并没有真的查。下面是真实的搜索结果，'
-                                            '现在直接给出答案，不要再让用户等：\n' + forced})
-                try:
-                    retry = await asyncio.wait_for(client.chat.completions.create(
-                        model=model, messages=messages, stream=True), 25)
-                    async for chunk in retry:
-                        if not chunk.choices:
-                            continue
-                        piece = chunk.choices[0].delta.content or ''
-                        if not piece:
-                            continue
-                        buffer += piece
-                        while True:
-                            match = FIRST_SPLIT_FINAL.search(buffer)
-                            if not match:
-                                break
-                            sentence, buffer = buffer[:match.end()], buffer[match.end():]
-                            clean = strip_emotion(sentence)
-                            spoken += clean
-                            if clean:
-                                await self.send_event(type='assistant_delta', text=clean)
-                            await queue.put(asyncio.create_task(self._synthesize(sentence)))
-                    if buffer.strip():
-                        clean = strip_emotion(buffer)
-                        spoken += clean
-                        if clean:
-                            await self.send_event(type='assistant_delta', text=clean)
-                        await queue.put(asyncio.create_task(self._synthesize(buffer)))
-                except Exception as exc:  # noqa: BLE001
-                    print(f'/voice stall retry failed: {type(exc).__name__}', flush=True)
 
             await queue.put(None)
             await sender
         finally:
             if not sender.done():
                 sender.cancel()
-        if self.generation == turn_generation and spoken:
-            self.history.append({'role': 'user', 'content': text})
-            self.history.append({'role': 'assistant', 'content': spoken})
-            print(f'/voice llm done chars={len(spoken)}', flush=True)
-            emit_metrics(self.account, chars=len(spoken), **getattr(self, 'metrics', {}))
-            if self.account:
-                try:
-                    accounts.append_message(self.account, 'user', strip_emotion(text))
+            # Runs even when the task was cancelled, so an interrupted question still
+            # lands in the transcript and the model can follow later references.
+            try:
+                self._commit_turn(text, spoken, tools_used, turn_generation)
+            except Exception as exc:  # noqa: BLE001
+                print(f'/voice commit failed: {type(exc).__name__}', flush=True)
+
+    def _commit_turn(self, user_text, spoken, tools_used, turn_generation):
+        """Record the turn: full if it finished, partial if it was interrupted."""
+        if not user_text:
+            return
+        finished = self.generation == turn_generation
+        self.history.append({'role': 'user', 'content': user_text})
+        if spoken:
+            entry = spoken if finished else spoken + '（这句没说完就被打断了）'
+            if tools_used:
+                entry += '（本轮查了：' + '；'.join(tools_used) + '）'
+            self.history.append({'role': 'assistant', 'content': entry})
+        print(f'/voice turn {"done" if finished else "interrupted"} chars={len(spoken)}', flush=True)
+
+        emit_metrics(self.account, chars=len(spoken), **getattr(self, 'metrics', {}))
+        if self.account:
+            try:
+                accounts.append_message(self.account, 'user', strip_emotion(user_text))
+                if finished and spoken:
                     accounts.append_message(self.account, 'assistant', strip_emotion(spoken))
-                    summarize_turn(self.account, strip_emotion(text), strip_emotion(spoken), self.deepseek_key)
-                except Exception as exc:  # noqa: BLE001
-                    print(f'/memory persist failed: {type(exc).__name__}', flush=True)
-        else:
-            print(f'/voice llm aborted, history untouched (spoken={len(spoken)})', flush=True)
+                if finished:
+                    summarize_turn(self.account, strip_emotion(user_text),
+                                   strip_emotion(spoken), self.deepseek_key)
+            except Exception as exc:  # noqa: BLE001
+                print(f'/memory persist failed: {type(exc).__name__}', flush=True)
 
     async def _send_worker(self, queue: asyncio.Queue):
         while True:
