@@ -444,7 +444,7 @@ def _extract(html_text, pattern, limit):
         heading = _strip_tags(title.group(1)) if title else ''
         body = _strip_tags(snippet.group(1)) if snippet else ''
         if heading and not JUNK_RE.search(heading):
-            items.append('- ' + heading + '：' + body[:180] if body else '- ' + heading)
+            items.append('- ' + heading + '：' + body[:600] if body else '- ' + heading)
         if len(items) >= limit:
             break
     return items
@@ -487,7 +487,7 @@ async def tavily_search(query, api_key, limit=4):
         title = str(hit.get('title', '')).strip()
         body = str(hit.get('content', '')).strip().replace('\n', ' ')
         if title:
-            items.append(f'- {title}：{body[:220]}' if body else f'- {title}')
+            items.append(f'- {title}：{body[:900]}' if body else f'- {title}')
     print(f'/voice search tavily q={query!r} hits={len(items)}', flush=True)
     return '\n'.join(items)
 
@@ -798,6 +798,28 @@ def emit_metrics(account, **fields):
         accounts.log_turn(account, **fields)
 
 
+_THINKING_CACHE = {}
+
+
+async def thinking_clip(api_key, region, model, voice):
+    """A short "嗯……" clip, synthesised once per voice and reused."""
+    if not api_key:
+        return b''
+    cached = _THINKING_CACHE.get(voice)
+    if cached is not None:
+        return cached
+    audio = b''
+    try:
+        async for chunk in tts_minimax_stream('嗯', api_key, region, model, voice, None):
+            audio += chunk
+    except Exception as exc:  # noqa: BLE001
+        print(f'/voice thinking clip failed: {type(exc).__name__}', flush=True)
+        return b''
+    if audio:
+        _THINKING_CACHE[voice] = audio
+    return audio
+
+
 class Session:
     def __init__(self, ws, config):
         self.ws = ws
@@ -935,6 +957,7 @@ class Session:
         first_sentence = True
         tool_used = False
         tools_used = []
+        self._thinking_sent = False
         try:
             for round_index in range(2):
                 attachment = ({'tools': [SEARCH_TOOL, HISTORY_TOOL], 'tool_choice': 'auto'}
@@ -993,6 +1016,13 @@ class Session:
                 if calls:
                     tool_used = True
                     print(f'/voice tool round {round_index} calls={list(calls)} spoke={spoke}', flush=True)
+                    if not spoke and not getattr(self, '_thinking_sent', False):
+                        self._thinking_sent = True
+                        if self.minimax_key and self.tts_engine == 'minimax':
+                            clip = await thinking_clip(self.minimax_key, self.region,
+                                                       self.model, self.voice)
+                            if clip:
+                                await self.ws.send_bytes(clip)
                     messages.append({
                         'role': 'assistant',
                         'content': '',
