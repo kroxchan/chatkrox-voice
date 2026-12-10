@@ -46,6 +46,8 @@ SYSTEM_PROMPT = ('你是一个中文语音助手，正在打电话。用口语�
                  '像是环境噪音被误识别出来的），不要硬答也不要编，用你自己的说话方式自然地再问一次。'
                  '用户可能分两次说同一件事，后一句是补充说明，要合起来理解。'
                  '遇到现在/今天/最新/多少钱/谁赢了/天气这类实时问题，先调用 web_search 再回答，不要凭记忆编。'
+                 '绝对不要说「稍等，我查一下」然后不查。要么立刻调用工具，要么直接回答；'
+                 '调用工具时不要先说话，等结果回来再一次性回答。'
                  '用户说起「昨天/上次/之前/刚才说过的」某件具体事时，'
                  '先调用 search_history 查一遍再回答。不要说「我翻一下」然后不查，'
                  '也不要直接说不知道。')
@@ -791,6 +793,16 @@ def emit_metrics(account, **fields):
         accounts.log_turn(account, **fields)
 
 
+STALL_PHRASES = ('稍等', '等一下', '我查一下', '马上', '正在查', '还没出结果', '给我几秒', '等我查')
+
+
+def looks_like_stall(spoken: str) -> bool:
+    """True when the model promised to look something up instead of looking."""
+    if len(spoken) > 60:
+        return False
+    return any(phrase in spoken for phrase in STALL_PHRASES)
+
+
 class Session:
     def __init__(self, ws, config):
         self.ws = ws
@@ -924,6 +936,7 @@ class Session:
         sender = asyncio.create_task(self._send_worker(queue))
         buffer, spoken, first = '', '', True
         first_sentence = True
+        tool_used = False
         try:
             for round_index in range(2):
                 attachment = ({'tools': [SEARCH_TOOL, HISTORY_TOOL], 'tool_choice': 'auto'}
@@ -979,8 +992,9 @@ class Session:
                             await queue.put(('stream', sentence, turn_generation))
                         else:
                             await queue.put(('buffered', asyncio.create_task(self._synthesize(sentence)), turn_generation))
-                if calls and not spoke:
-                    print(f'/voice tool round {round_index} calls={list(calls)}', flush=True)
+                if calls:
+                    tool_used = True
+                    print(f'/voice tool round {round_index} calls={list(calls)} spoke={spoke}', flush=True)
                     messages.append({
                         'role': 'assistant',
                         'content': '',
@@ -1037,6 +1051,45 @@ class Session:
                     await queue.put(('stream', buffer, turn_generation))
                 else:
                     await queue.put(('buffered', asyncio.create_task(self._synthesize(buffer)), turn_generation))
+
+            # The model promised to look something up but never called the tool.
+            # Run the search ourselves and let it answer for real, instead of
+            # leaving the user waiting for a result that will never arrive.
+            if looks_like_stall(spoken) and not tool_used:
+                print('/voice stall detected, running a forced search', flush=True)
+                forced = await web_search(text, 4, self.tavily_key)
+                messages.append({'role': 'system',
+                                 'content': '你刚才说要查但并没有真的查。下面是真实的搜索结果，'
+                                            '现在直接给出答案，不要再让用户等：\n' + forced})
+                try:
+                    retry = await asyncio.wait_for(client.chat.completions.create(
+                        model=model, messages=messages, stream=True), 25)
+                    async for chunk in retry:
+                        if not chunk.choices:
+                            continue
+                        piece = chunk.choices[0].delta.content or ''
+                        if not piece:
+                            continue
+                        buffer += piece
+                        while True:
+                            match = FIRST_SPLIT_FINAL.search(buffer)
+                            if not match:
+                                break
+                            sentence, buffer = buffer[:match.end()], buffer[match.end():]
+                            clean = strip_emotion(sentence)
+                            spoken += clean
+                            if clean:
+                                await self.send_event(type='assistant_delta', text=clean)
+                            await queue.put(asyncio.create_task(self._synthesize(sentence)))
+                    if buffer.strip():
+                        clean = strip_emotion(buffer)
+                        spoken += clean
+                        if clean:
+                            await self.send_event(type='assistant_delta', text=clean)
+                        await queue.put(asyncio.create_task(self._synthesize(buffer)))
+                except Exception as exc:  # noqa: BLE001
+                    print(f'/voice stall retry failed: {type(exc).__name__}', flush=True)
+
             await queue.put(None)
             await sender
         finally:
