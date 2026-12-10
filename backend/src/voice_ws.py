@@ -205,7 +205,10 @@ EMOTION_RE = re.compile(r'\[(?:emo:)?(happy|sad|angry|surprised|calm|fearful)\]\
 PAUSE_RE = re.compile(r'<#\d+(?:\.\d+)?#>')
 ANY_TAG_RE = re.compile(r'\[[A-Za-z:]{1,20}\]\s*')
 PROSODY_NAMES = ('laughs', 'chuckle', 'coughs', 'clear-throat', 'groans', 'breath', 'pant', 'inhale', 'exhale', 'gasps', 'sniffs', 'sighs', 'snorts', 'burps', 'lip-smacking', 'humming', 'hissing', 'emm', 'sneezes')
-PROSODY_RE = re.compile(r'\((?:laughs|chuckle|coughs|clear-throat|groans|breath|pant|inhale|exhale|gasps|sniffs|sighs|snorts|burps|lip-smacking|humming|hissing|emm|sneezes)\)')
+FULLWIDTH_PROSODY = re.compile(r'（(' + '|'.join(PROSODY_NAMES) + r')）')
+
+
+PROSODY_RE = re.compile(r'[（(](?:laughs|chuckle|coughs|clear-throat|groans|breath|pant|inhale|exhale|gasps|sniffs|sighs|snorts|burps|lip-smacking|humming|hissing|emm|sneezes)[）)]')
 EDGE_EMOTION = {
     'happy': ('+10%', '+2Hz'),
     'sad': ('-8%', '-3Hz'),
@@ -229,6 +232,8 @@ def take_emotion(sentence: str):
         name = mark.group(0).strip('[] \t').lower()
         return '(' + name + ')' if name in PROSODY_NAMES else ''
     text = ANY_TAG_RE.sub(_rewrite, text)
+    # MiniMax only performs ASCII-bracketed tags; full-width ones get read aloud.
+    text = FULLWIDTH_PROSODY.sub(lambda m: '(' + m.group(1) + ')', text)
     return emotion, text.strip()
 
 
@@ -913,6 +918,8 @@ class Session:
         system_text = (self.persona + '\n' if self.persona else '') + SYSTEM_PROMPT
         if memory_note:
             system_text += '\n' + memory_note
+        if self.tool_log:
+            system_text += '\n这次通话你已经查过：' + '；'.join(self.tool_log) + '。'
         messages = [{'role': 'system', 'content': system_text}]
         messages += self.history[-HISTORY_MAX_TURNS:]
         messages.append({'role': 'user', 'content': text})
@@ -1065,9 +1072,11 @@ class Session:
         self.history.append({'role': 'user', 'content': user_text})
         if spoken:
             entry = spoken if finished else spoken + '（这句没说完就被打断了）'
-            if tools_used:
-                entry += '（本轮查了：' + '；'.join(tools_used) + '）'
             self.history.append({'role': 'assistant', 'content': entry})
+        # Tools go to a side channel the model reads, never into the spoken text.
+        if tools_used:
+            self.tool_log.extend(tools_used[-2:])
+            self.tool_log = self.tool_log[-8:]
         print(f'/voice turn {"done" if finished else "interrupted"} chars={len(spoken)}', flush=True)
 
         emit_metrics(self.account, chars=len(spoken), **getattr(self, 'metrics', {}))
