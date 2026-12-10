@@ -237,3 +237,104 @@ def set_account_tier(account_id, tier='full', days=0):
     accounts[account_id] = entry
     _save_json(ACCOUNTS, accounts)
     return True
+
+# ------------------------------------------------------------------ metrics
+METRICS = os.path.join(STATE_DIR, 'metrics.jsonl')
+METRICS_KEEP_DAYS = int(os.getenv('VOICE_METRICS_DAYS', '90'))
+
+
+def log_turn(account, **fields):
+    """Append one JSON line. Text metrics only — never audio, never keys."""
+    record = {'ts': int(time.time()), 'account': account or 'anon'}
+    for key, value in fields.items():
+        if value is None:
+            continue
+        record[key] = value
+    try:
+        with io.open(METRICS, 'a', encoding='utf-8') as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + '\n')
+    except OSError:
+        pass
+
+
+def prune_metrics():
+    """Drop lines older than METRICS_KEEP_DAYS so the file cannot grow forever."""
+    if METRICS_KEEP_DAYS <= 0 or not os.path.isfile(METRICS):
+        return 0
+    cutoff = int(time.time()) - METRICS_KEEP_DAYS * 86400
+    kept = []
+    dropped = 0
+    try:
+        with io.open(METRICS, encoding='utf-8') as handle:
+            for line in handle:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if int(record.get('ts', 0)) >= cutoff:
+                    kept.append(line.rstrip('\n'))
+                else:
+                    dropped += 1
+        if dropped:
+            tmp = METRICS + '.tmp'
+            with io.open(tmp, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(kept) + ('\n' if kept else ''))
+            os.replace(tmp, METRICS)
+    except OSError:
+        return 0
+    return dropped
+
+
+def metrics_summary(days=7, account=None):
+    """Aggregate the last N days: turn count, latency percentiles, error rate."""
+    if not os.path.isfile(METRICS):
+        return {'turns': 0, 'days': days}
+    cutoff = int(time.time()) - max(1, days) * 86400
+    turns = 0
+    errors = {}
+    asr = []
+    llm = []
+    tts = []
+    chars = 0
+    by_day = {}
+    try:
+        with io.open(METRICS, encoding='utf-8') as handle:
+            for line in handle:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if int(record.get('ts', 0)) < cutoff:
+                    continue
+                if account and record.get('account') != account:
+                    continue
+                turns += 1
+                day = time.strftime('%Y-%m-%d', time.localtime(record['ts']))
+                by_day[day] = by_day.get(day, 0) + 1
+                chars += int(record.get('chars', 0) or 0)
+                if record.get('error'):
+                    errors[record['error']] = errors.get(record['error'], 0) + 1
+                for key, bucket in (('asr_ms', asr), ('llm_ms', llm), ('tts_ms', tts)):
+                    value = record.get(key)
+                    if isinstance(value, (int, float)):
+                        bucket.append(value)
+    except OSError:
+        return {'turns': 0, 'days': days}
+
+    def pct(values, p):
+        if not values:
+            return None
+        ordered = sorted(values)
+        index = min(len(ordered) - 1, int(round((p / 100) * (len(ordered) - 1))))
+        return round(ordered[index])
+
+    return {
+        'turns': turns,
+        'days': days,
+        'chars': chars,
+        'byDay': dict(sorted(by_day.items())),
+        'asrMs': {'p50': pct(asr, 50), 'p90': pct(asr, 90), 'n': len(asr)},
+        'llmMs': {'p50': pct(llm, 50), 'p90': pct(llm, 90), 'n': len(llm)},
+        'ttsMs': {'p50': pct(tts, 50), 'p90': pct(tts, 90), 'n': len(tts)},
+        'errors': errors,
+    }
