@@ -55,13 +55,13 @@ VAD 判停 ──► SenseVoice 识别 ──► DeepSeek 对话 ──► MiniM
 git clone https://github.com/kroxchan/chatkrox-voice.git
 cd chatkrox-voice/backend
 
-# 依赖
+uv sync --python 3.12            # 依赖
 uv sync --python 3.12            # 或 pip install -r requirements.txt
 
-# 识别模型（228 MB，ONNX，不需要 torch）
+# --- 识别模型（228 MB，ONNX，不需要 torch）---
 export SENSEVOICE_ONNX_DIR=/path/to/sensevoice-onnx
-# 从 https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
-# 下载 model.int8.onnx 与 tokens.txt 放进该目录
+# 从 hf-mirror 下载：/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
+# model.int8.onnx + tokens.txt 放进该目录
 ```
 
 服务端配置（`deploy/preset.json`，不要提交进仓库）：
@@ -92,7 +92,7 @@ python src/local_miaoda_bridge.py --mode ws
 ### 三、装到手机
 
 ```bash
-# 已构建好的包
+# 已构建好的安装包在 Releases 里
 https://github.com/kroxchan/chatkrox-voice/releases
 ```
 
