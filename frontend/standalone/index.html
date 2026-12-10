@@ -161,6 +161,8 @@
     <input id="ds" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
     <label>MiniMax Key（可选 · 留空用服务商托管）</label>
     <input id="mm" type="password" placeholder="可选" autocomplete="off" spellcheck="false">
+    <label>Tavily 搜索 Key（可选 · 留空用服务商托管）</label>
+    <input id="tavily" type="password" placeholder="tvly-..." autocomplete="off" spellcheck="false">
     <label>语音引擎</label>
     <select id="engine"><option value="fast">内置音色 · 响应更快</option><option value="minimax">MiniMax 音色 · 更像真人</option></select>
     
@@ -178,7 +180,7 @@
     <select id="voiceList" style="margin-top:8px;display:none"></select>
     <label>DeepSeek 模型</label>
     <input id="model" value="deepseek-chat">
-    <p class="hint">激活后 Key 由服务端托管，不会下发到这台设备，也不用你自己填。下面两个 Key 输入框只在你想用自己的额度时才需要填。</p>
+    <p class="hint">激活后 Key 由服务端托管，不会下发到这台设备，也不用你自己填。下面的 Key 输入框只在你想用自己的额度时才需要填；Tavily 是搜索用的，不填就搜不了网。</p>
     <div class="row-actions"><button id="panelSave" type="button" class="primary">保存</button></div>
     <div class="section-title"><span>账号</span></div>
     <div id="accountInfo" class="hint">还没激活</div>
@@ -196,7 +198,7 @@
 
 
 <script>
-const K = { ds: 'voice-ws:deepseek', mm: 'voice-ws:minimax', voice: 'voice-ws:voice', model: 'voice-ws:model', engine: 'voice-ws:engine', persona: 'voice-ws:persona', ttsModel: 'voice-ws:ttsmodel', session: 'voice-ws:session', account: 'voice-ws:account' };
+const K = { ds: 'voice-ws:deepseek', mm: 'voice-ws:minimax', voice: 'voice-ws:voice', model: 'voice-ws:model', engine: 'voice-ws:engine', persona: 'voice-ws:persona', ttsModel: 'voice-ws:ttsmodel', session: 'voice-ws:session', account: 'voice-ws:account', tavily: 'voice-ws:tavily' };
 const $ = (id) => document.getElementById(id);
 let ws = null, micCtx = null, playCtx = null, processor = null, stream = null;
 let playing = false, nextPlayTime = 0, sources = [];
@@ -320,6 +322,7 @@ function loadSettings() {
   $('access').value = localStorage.getItem('voice-ws:access') || '';
   $('ds').value = localStorage.getItem(K.ds) || '';
   $('mm').value = localStorage.getItem(K.mm) || '';
+  $('tavily').value = localStorage.getItem(K.tavily) || '';
   $('voice').value = localStorage.getItem(K.voice) || 'Chinese (Mandarin)_Lyrical_Voice';
   let savedModel = localStorage.getItem(K.model) || 'deepseek-chat'
   if (savedModel === 'deepseek-flash') { savedModel = 'deepseek-chat'; localStorage.setItem(K.model, savedModel); }
@@ -334,6 +337,7 @@ $('panelSave').onclick = () => {
   localStorage.setItem('voice-ws:access', $('access').value.trim());
   localStorage.setItem(K.ds, $('ds').value.trim());
   localStorage.setItem(K.mm, $('mm').value.trim());
+  localStorage.setItem(K.tavily, $('tavily').value.trim());
   localStorage.setItem(K.voice, $('voice').value.trim() || 'Chinese (Mandarin)_Lyrical_Voice');
   localStorage.setItem(K.model, $('model').value.trim() || 'deepseek-chat');
   localStorage.setItem(K.engine, $('engine').value || 'fast');
@@ -404,6 +408,7 @@ async function startCall() {
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => ws.send(JSON.stringify({
     type: 'start', access: accessKey, deepseekKey: serverManaged ? '' : dsKey,
+    tavilyKey: (localStorage.getItem(K.tavily) || '').trim(),
     minimaxKey: (localStorage.getItem(K.mm) || '').trim(),
     region: 'cn', model: 'speech-2.8-turbo',
     deepseekModel: (localStorage.getItem(K.model) || 'deepseek-chat'),
@@ -521,6 +526,7 @@ if (_activate) {
       // Keys live on the server now; clear anything an older version left behind.
       localStorage.removeItem(K.ds);
       localStorage.removeItem(K.mm);
+      localStorage.removeItem(K.tavily);
       localStorage.setItem(K.voice, data.voice || 'Chinese (Mandarin)_Lyrical_Voice');
       localStorage.setItem(K.ttsModel, data.model || 'speech-2.8-turbo');
       localStorage.setItem(K.engine, data.engine || 'minimax');
@@ -538,7 +544,7 @@ if (_activate) {
 const _newSession = $('newSession');
 if (_newSession) { _newSession.onclick = () => { localStorage.setItem(K.session, crypto.randomUUID()); transcript = []; localStorage.removeItem(TRANSCRIPT_KEY); document.getElementById('captions').innerHTML = '<div id="empty">点下面按钮开始，然后直接说话。</div>'; banner('已开始新会话，字幕和上下文都清空了'); }; }
 const _forget = $('forget');
-if (_forget) { _forget.onclick = () => { [K.ds, K.mm, K.voice, K.model, K.engine, K.persona, K.ttsModel, K.session, 'voice-ws:access'].forEach((key) => localStorage.removeItem(key)); loadSettings(); banner('已清除本机保存的 Key'); }; }
+if (_forget) { _forget.onclick = () => { [K.ds, K.mm, K.tavily, K.voice, K.model, K.engine, K.persona, K.ttsModel, K.session, 'voice-ws:access'].forEach((key) => localStorage.removeItem(key)); loadSettings(); banner('已清除本机保存的 Key'); }; }
 const _unlock = $('unlock');
 if (_unlock) { _unlock.onclick = async () => { try { if (playCtx) { await playCtx.resume(); } } catch (e) {} banner('已尝试恢复播放，请再听一次'); }; }
 
