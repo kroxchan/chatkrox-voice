@@ -158,6 +158,7 @@ def search_history(aid, keywords, days=30, limit=6):
     return out
 
 DAILY_TURN_LIMIT = int(os.getenv('VOICE_DAILY_TURNS', '200'))
+TIER_LIMITS = {'full': DAILY_TURN_LIMIT, 'trial': int(os.getenv('VOICE_TRIAL_TURNS', '30'))}
 USAGE_DDL = "CREATE TABLE IF NOT EXISTS usage (account TEXT NOT NULL, day TEXT NOT NULL, " \
             "turns INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (account, day))"
 
@@ -206,3 +207,31 @@ def account_summary(account_id):
         'todayTurns': usage_today(account_id),
         'dailyLimit': DAILY_TURN_LIMIT,
     }
+
+def account_tier(account_id):
+    info = _load_json(ACCOUNTS, {}).get(account_id, {})
+    return str(info.get('tier', 'full'))
+
+
+def account_limit(account_id):
+    return TIER_LIMITS.get(account_tier(account_id), DAILY_TURN_LIMIT)
+
+
+def account_expired(account_id):
+    """Trial codes can carry an expiry; full accounts never do."""
+    info = _load_json(ACCOUNTS, {}).get(account_id, {})
+    expires = int(info.get('expires', 0) or 0)
+    return bool(expires) and time.time() > expires
+
+
+def set_account_tier(account_id, tier='full', days=0):
+    accounts = _load_json(ACCOUNTS, {})
+    entry = accounts.get(account_id)
+    if entry is None:
+        return False
+    entry['tier'] = tier
+    if days:
+        entry['expires'] = int(time.time()) + days * 86400
+    accounts[account_id] = entry
+    _save_json(ACCOUNTS, accounts)
+    return True
