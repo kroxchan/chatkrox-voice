@@ -385,6 +385,7 @@ async def activate_handler(request):
         'model': str(preset.get('model', 'speech-2.8-turbo'))[:40],
         'engine': 'minimax' if preset.get('engine') == 'minimax' else 'fast',
         'keysManaged': True,
+        'search': bool(resolve_tavily_key(account_id)),
     })
 SEARCH_TOOL = {
     'type': 'function',
@@ -449,11 +450,51 @@ async def _fetch(session, url, params):
         return await response.text()
 
 
-async def web_search(query, limit=4):
+TAVILY_URL = 'https://api.tavily.com/search'
+
+
+async def tavily_search(query, api_key, limit=4):
+    """Search via Tavily. Returns plain text, or '' when it fails."""
+    if not api_key:
+        return ''
+    payload = {
+        'api_key': api_key,
+        'query': query,
+        'search_depth': 'basic',
+        'max_results': max(1, min(8, limit)),
+        'include_answer': False,
+        'include_raw_content': False,
+    }
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=12)) as session:
+            async with session.post(TAVILY_URL, json=payload) as response:
+                if response.status != 200:
+                    print(f'/voice tavily http {response.status}', flush=True)
+                    return ''
+                data = await response.json()
+    except Exception as exc:  # noqa: BLE001
+        print(f'/voice tavily failed: {type(exc).__name__}', flush=True)
+        return ''
+    items = []
+    for hit in (data.get('results') or [])[:limit]:
+        title = str(hit.get('title', '')).strip()
+        body = str(hit.get('content', '')).strip().replace('\n', ' ')
+        if title:
+            items.append(f'- {title}：{body[:220]}' if body else f'- {title}')
+    print(f'/voice search tavily q={query!r} hits={len(items)}', flush=True)
+    return '\n'.join(items)
+
+
+async def web_search(query, limit=4, tavily_key=""):
     """Baidu first (best Chinese coverage), Bing as the fallback."""
     query = (query or '').strip()[:200]
     if not query:
         return '（搜索词为空）'
+    if tavily_key:
+        hit = await tavily_search(query, tavily_key, limit)
+        if hit:
+            return hit
+        print('/voice tavily empty, falling back to scrape', flush=True)
     items = []
     try:
         async with ClientSession(timeout=ClientTimeout(total=9)) as session:
@@ -691,6 +732,25 @@ async def memory_handler(request):
         accounts.save_memory(account, {'facts': [], 'summaries': []})
         return web.json_response({'ok': True, 'facts': [], 'summaries': []})
     return web.json_response({'error': 'unknown_action'}, status=400)
+
+
+def resolve_tavily_key(account_id):
+    """Per-account Tavily key, else the shared one from preset.json."""
+    key = ''
+    if account_id:
+        try:
+            overrides = accounts.load_memory(account_id).get('keys') or {}
+            key = str(overrides.get('tavilyKey', ''))
+        except Exception:  # noqa: BLE001
+            pass
+    if not key:
+        preset_file = os.getenv('VOICE_PRESET_FILE', 'D:/livekit-voice/deploy/preset.json')
+        try:
+            with open(preset_file, encoding='utf-8') as handle:
+                key = str(json.load(handle).get('tavilyKey', ''))
+        except (OSError, ValueError):
+            pass
+    return key
 
 
 def resolve_account_keys(account_id):
@@ -953,7 +1013,7 @@ class Session:
                                     answer = '（没查到相关记录）'
                             print(f'/voice history q={args.get("query")!r}', flush=True)
                         else:
-                            answer = await web_search(str(args.get('query', '')))
+                            answer = await web_search(str(args.get('query', '')), 4, self.tavily_key)
                         messages.append({'role': 'tool',
                                          'tool_call_id': slot['id'] or f'call_{index}',
                                          'content': answer})
@@ -1159,6 +1219,7 @@ async def voice_handler(request):
                         server_deepseek, server_minimax = resolve_account_keys(session.account)
                         # a key in the frame only wins when the operator pasted one on
                         # purpose; otherwise the server's own key is used
+                        session.tavily_key = str(payload.get('tavilyKey') or resolve_tavily_key(session.account))[:200]
                         session.deepseek_key = str(payload.get('deepseekKey') or server_deepseek)[:200]
                         session.minimax_key = str(payload.get('minimaxKey') or server_minimax)[:400]
                         session.region = payload.get('region', 'cn')
