@@ -630,6 +630,16 @@ HISTORY_TOOL = {
     },
 }
 
+async def stats_handler(request):
+    """Aggregated latency and error stats. Bearer auth is enforced by the middleware."""
+    try:
+        days = max(1, min(90, int(request.query.get('days', '7'))))
+    except ValueError:
+        days = 7
+    account = request.query.get('account', '').strip() or None
+    return json_utf8(accounts.metrics_summary(days=days, account=account))
+
+
 async def account_handler(request):
     """Identity, today's usage and memory size for one account."""
     account = request.query.get('account', '').strip()
@@ -710,6 +720,15 @@ def json_utf8(payload, status=200):
     """JSON response that keeps Chinese readable instead of escaped codepoints."""
     return web.json_response(payload, status=status,
                              dumps=lambda value: json.dumps(value, ensure_ascii=False))
+
+
+def emit_metrics(account, **fields):
+    """Write one metrics line without blocking the event loop."""
+    fields.pop('t0', None)
+    try:
+        asyncio.get_running_loop().run_in_executor(None, lambda: accounts.log_turn(account, **fields))
+    except RuntimeError:
+        accounts.log_turn(account, **fields)
 
 
 class Session:
@@ -876,6 +895,9 @@ class Session:
                     spoke = True
                     if first:
                         first = False
+                        metrics = getattr(self, 'metrics', None)
+                        if metrics is not None and 't0' in metrics:
+                            metrics['llm_ms'] = int((time.perf_counter() - metrics['t0']) * 1000)
                         await self.send_event(type='state', state='speaking')
                     buffer += piece
                     while True:
@@ -964,6 +986,7 @@ class Session:
             self.history.append({'role': 'user', 'content': text})
             self.history.append({'role': 'assistant', 'content': spoken})
             print(f'/voice llm done chars={len(spoken)}', flush=True)
+            emit_metrics(self.account, chars=len(spoken), **getattr(self, 'metrics', {}))
             if self.account:
                 try:
                     accounts.append_message(self.account, 'user', strip_emotion(text))
@@ -1008,6 +1031,7 @@ class Session:
                     if generation != self.generation or self.aborted:
                         return
                     if chunk:
+                        self._mark_first_audio()
                         await self.ws.send_bytes(chunk)
                 return
             except Exception as exc:  # noqa: BLE001
@@ -1018,6 +1042,13 @@ class Session:
         pcm = await self._synthesize(sentence)
         await self._emit(pcm, generation)
 
+    def _mark_first_audio(self):
+        """Record time-to-first-audio once per turn."""
+        metrics = getattr(self, 'metrics', None)
+        if metrics is None or 'tts_ms' in metrics or 't0' not in metrics:
+            return
+        metrics['tts_ms'] = int((time.perf_counter() - metrics['t0']) * 1000)
+
     async def _emit(self, pcm: bytes, generation: int | None = None):
         if not pcm:
             return
@@ -1025,6 +1056,7 @@ class Session:
             generation = self.generation
         # 400 ms frames: fewer round trips through the tunnel, smoother playback
         step = int(SR_OUT * 0.4) * 2
+        self._mark_first_audio()
         for offset in range(0, len(pcm), step):
             if generation != self.generation:
                 return
@@ -1050,11 +1082,14 @@ class Session:
 
     async def handle_segment(self, pcm: bytes):
         self.aborted = False
+        self.metrics = {'t0': time.perf_counter(), 'audio_s': round(len(pcm) / 2 / SR_IN, 2)}
         await self.send_event(type='state', state='thinking')
         try:
             text = await asyncio.wait_for(self.transcribe(pcm), 40)
+            self.metrics['asr_ms'] = int((time.perf_counter() - self.metrics['t0']) * 1000)
         except Exception as exc:  # noqa: BLE001
             print(f'/voice stt failed: {type(exc).__name__} {exc}', flush=True)
+            emit_metrics(self.account, error='stt_failed', **getattr(self, 'metrics', {}))
             await self.send_event(type='error', code='stt_failed', detail=str(exc)[:160])
             await self.send_event(type='state', state='listening')
             return
@@ -1081,6 +1116,7 @@ class Session:
             used = accounts.usage_today(self.account)
             if used >= limit:
                 print(f'/voice quota exhausted account={self.account} used={used}/{limit}', flush=True)
+                emit_metrics(self.account, error='daily_limit', **getattr(self, 'metrics', {}))
                 await self.send_event(type='error', code='daily_limit',
                                       detail=f'今天的次数用完了（{used}/{limit}），明天再来')
                 await self.send_event(type='state', state='listening')
