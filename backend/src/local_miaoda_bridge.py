@@ -327,6 +327,9 @@ async def run():
     app.router.add_route('GET', '/memory', memory_handler)
     from voice_ws import account_handler
     app.router.add_route('GET', '/account', account_handler)
+    from voice_ws import stats_handler
+    app.router.add_route('GET', '/stats', stats_handler)
+    app.router.add_route('OPTIONS', '/stats', stats_handler)
     app.router.add_route('OPTIONS', '/account', account_handler)
     app.router.add_route('POST', '/memory', memory_handler)
     app.router.add_route('OPTIONS', '/memory', memory_handler)
