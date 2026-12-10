@@ -21,8 +21,8 @@ LiveKit 官方要求：信令域名使用可信 CA 的 TLS 证书，ICE/UDP 与 
 在 Windows 安装 Git、uv 和 Python 3.12。服务器只运行后端，不必安装 Node 或本地前端。
 
 ```powershell
-git clone https://github.com/kroxchan/livekit-miaoda-voice.git
-cd livekit-miaoda-voice\backend
+git clone https://github.com/kroxchan/chatkrox-voice.git
+cd chatkrox-voice\backend
 uv sync --frozen --python 3.12 --extra livekit
 .\setup-windows.ps1 -DownloadTools
 ```
