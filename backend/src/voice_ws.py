@@ -846,7 +846,12 @@ class Session:
         self.worker: asyncio.Task | None = None
         self.aborted = False
         self.generation = 0          # bumped on every interrupt/hangup
-
+        self.metrics = {}
+        self.tool_log = []
+        self.tools_used = []
+        self.tavily_key = ''
+        self.tts_queue = None
+        self._thinking_sent = False
     async def send_event(self, **payload):
         await self.ws.send_str(json.dumps(payload, ensure_ascii=False))
 
