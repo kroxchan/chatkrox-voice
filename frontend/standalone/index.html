@@ -184,9 +184,13 @@
     <div class="row-actions"><button id="panelSave" type="button" class="primary">保存</button></div>
     <div class="section-title"><span>账号</span></div>
     <div id="accountInfo" class="hint">还没激活</div>
-    <button id="newSession" type="button" class="ghost wide">开始新会话（清空上下文）</button>
-    <button id="forget" type="button" class="danger wide">清除本机保存的 Key</button>
-    <button id="factoryReset" type="button" class="danger wide">恢复出厂设置（清空这台设备的全部配置）</button>
+    <div class="section-title"><span>会话</span></div>
+    <button id="newSession" type="button" class="ghost wide">开始新会话（只清空聊天上下文）</button>
+    <p class="hint">只影响这一通电话的上下文，账号、人设、口令都不会动。</p>
+
+    <div class="section-title"><span>危险操作</span></div>
+    <button id="factoryReset" type="button" class="danger wide">恢复出厂设置</button>
+    <p class="hint">清空这台设备的激活状态、口令、人设和全部设置。需要输入确认词才会执行。</p>
   </div>
 </div>
 
@@ -543,8 +547,7 @@ if (_activate) {
 }
 const _newSession = $('newSession');
 if (_newSession) { _newSession.onclick = () => { localStorage.setItem(K.session, crypto.randomUUID()); transcript = []; localStorage.removeItem(TRANSCRIPT_KEY); document.getElementById('captions').innerHTML = '<div id="empty">点下面按钮开始，然后直接说话。</div>'; banner('已开始新会话，字幕和上下文都清空了'); }; }
-const _forget = $('forget');
-if (_forget) { _forget.onclick = () => { [K.ds, K.mm, K.tavily, K.voice, K.model, K.engine, K.persona, K.ttsModel, K.session, 'voice-ws:access'].forEach((key) => localStorage.removeItem(key)); loadSettings(); banner('已清除本机保存的 Key'); }; }
+// 清除本机 Key 的按钮已删除：Key 由服务端托管，本地不留存 }
 const _unlock = $('unlock');
 if (_unlock) { _unlock.onclick = async () => { try { if (playCtx) { await playCtx.resume(); } } catch (e) {} banner('已尝试恢复播放，请再听一次'); }; }
 
@@ -623,10 +626,12 @@ if (_factoryReset) {
   _factoryReset.onclick = async () => {
     const account = localStorage.getItem(K.account) || '';
     const hasMemory = account !== '';
-    const first = confirm(hasMemory
-      ? '会清空这台设备的全部设置（激活状态、口令、人设、Key、会话）。\n记忆还存在服务器上，下一步再问你要不要一起删。\n\n继续？'
-      : '会清空这台设备的全部设置。继续？');
-    if (!first) return;
+    const accountLabel = document.getElementById('accountInfo')?.innerText.split('\n')[0] || '未激活';
+    const typed = prompt(
+      '这会清空这台设备的全部设置：激活状态、口令、人设、Key、会话。\n' +
+      '当前账号：' + accountLabel + '\n\n' +
+      '清空后要重新输入邀请码才能用。确认请输入「清空」两个字：');
+    if (typed !== '清空') return;
     let wipeMemory = false;
     if (hasMemory) {
       wipeMemory = confirm('是否连服务器上的记忆一起删掉？\n\n确定 = 全部删除（不可恢复）\n取消 = 只清本机，记忆保留');
