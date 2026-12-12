@@ -3,20 +3,22 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "livekit-miaoda-voice"
+name = "chatkrox-voice"
 version = "0.1.0"
-description = "Loopback LiveKit voice bridge with DeepSeek and MiniMax TTS"
+description = "Realtime Chinese voice assistant: WSS + PCM, SenseVoice, DeepSeek, MiniMax TTS"
 requires-python = ">=3.10,<3.15"
 dependencies = [
-  "openai>=3.19,<4",
-  "faster-whisper==1.2.1",
+  # 主链路实际需要的
+  "sherpa-onnx>=1.10",        # SenseVoice 语音识别
+  "openai>=1.40",             # DeepSeek 客户端
+  "edge-tts>=6.1",            # TTS 兜底
   "aiohttp>=3.12,<4",
   "av>=14,<20",
   "numpy>=1.26,<3",
-  "huggingface-hub>=0.30,<3",
 ]
 
 [project.optional-dependencies]
+whisper = ["faster-whisper==1.2.1", "huggingface-hub>=0.30,<3"]
 livekit = [
   "livekit-agents==1.9.1",
   "livekit==1.2.1",
@@ -24,7 +26,6 @@ livekit = [
   "livekit-plugins-openai==1.9.1",
   "livekit-plugins-silero==1.9.1",
 ]
-edge = ["edge-tts>=7.2,<8"]
 
 [tool.uv]
 constraint-dependencies = ["yarl<1.24"]
