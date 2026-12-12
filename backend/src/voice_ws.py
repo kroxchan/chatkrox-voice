@@ -413,7 +413,7 @@ SEARCH_TOOL = {
     'function': {
         'name': 'web_search',
         'description': ('搜索互联网获取实时信息：新闻、天气、比分、价格、股价、上映时间、'
-                        '人物近况、以及任何你不确定的最新事实。用户问到「现在/今天/最新/多少钱/谁赢了」'
+                        '人物近况、以及任何你不确定的最新事实。对方问到「现在/今天/最新/多少钱/谁赢了」'
                         '这类问题时必须调用，不要凭记忆回答。query 要具体：带上年份月份或完整名词，'
                         '例如「北京 12月9日 天气 气温」而不是「今天天气」。'),
         'parameters': {
@@ -611,7 +611,7 @@ def memory_block(account_id):
     lines = []
     facts = memory.get('facts', [])
     if facts:
-        lines.append('你记得这个用户的这些情况（自然使用，不要逐条念出来）：')
+        lines.append('你记得对方的这些情况（自然使用，不要逐条念出来）：')
         for fact in facts[-40:]:
             key = str(fact.get('k', ''))
             value = str(fact.get('v', ''))
@@ -633,7 +633,7 @@ def summarize_turn(account_id, user_text, reply_text, api_key=''):
         memory = accounts.load_memory(account_id)
         known = ', '.join(f"{f['k']}={f['v']}" for f in memory.get('facts', [])[-20:]) or '（无）'
         prompt = (
-            '从下面这一轮对话里提取关于用户的长期事实，只保留三个月后仍然成立的信息：'
+            '从下面这一轮对话里提取关于对方的长期事实，只保留三个月后仍然成立的信息：'
             '姓名、称呼、喜好、习惯、职业、家人宠物、长期计划，'
             '以及人际关系——同事、朋友、老板、邻居、家人，'
             '每个人用独立的 key：relation_<名字>，value 写清关系和他/她的特征，'
@@ -651,7 +651,7 @@ def summarize_turn(account_id, user_text, reply_text, api_key=''):
             result = await client.chat.completions.create(
                 model=os.getenv('DEEPSEEK_MEMORY_MODEL', 'deepseek-chat'),
                 messages=[{'role': 'system', 'content': prompt},
-                          {'role': 'user', 'content': f'用户：{user_text}\n助手：{reply_text}'}],
+                          {'role': 'user', 'content': f'对方：{user_text}\n我：{reply_text}'}],
                 temperature=0.2, max_tokens=400)
             raw = (result.choices[0].message.content or '').strip()
             start = raw.find('{')
@@ -678,7 +678,7 @@ HISTORY_TOOL = {
     'type': 'function',
     'function': {
         'name': 'search_history',
-        'description': ('翻自己过去的通话记录。只要用户提到「昨天/上次/之前/刚才」说过的某件具体事，'
+        'description': ('翻自己过去的通话记录。只要对方提到「昨天/上次/之前/刚才」说过的某件具体事，'
                         '你必须先调用它查一遍再回答，不要凭印象说「没印象」或「我翻一下」却不查。'
                         'query 传两三个关键词，不要传整句。'),
         'parameters': {
