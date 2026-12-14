@@ -904,6 +904,40 @@ class Session:
         self.tavily_key = ''
         self.tts_queue = None
         self._thinking_sent = False
+        # --- device (Opus) support, additive ---
+        self.audio_format = 'pcm'      # 'pcm' for browsers, 'opus' for ESP32
+        self._opus_enc = None
+        self._opus_dec = None
+        self._opus_resampler = None
+        self._out_pcm_buf = bytearray()
+        self._out_packets = 0          # packets sent in the current burst (pacing)
+        self._ready_audio = None
+    def _negotiate_audio(self, audio):
+        """Accept the device's audio contract; anything else falls back to PCM."""
+        if not isinstance(audio, dict):
+            self.audio_format = 'pcm'
+            self._ready_audio = None
+            return
+        try:
+            ok = (audio.get('format') == 'opus'
+                  and int(audio.get('sampleRate', 0)) == 16000
+                  and int(audio.get('outputSampleRate', 0)) == 24000
+                  and int(audio.get('frameMs', 0)) == 60
+                  and int(audio.get('channels', 0)) == 1)
+        except (TypeError, ValueError):
+            ok = False
+        if ok:
+            self.audio_format = 'opus'
+            self._ready_audio = {
+                'format': 'opus', 'sampleRate': 16000, 'outputSampleRate': 24000,
+                'frameMs': 60, 'channels': 1,
+            }
+            print('/voice audio=opus negotiated', flush=True)
+        else:
+            self.audio_format = 'pcm'
+            self._ready_audio = None
+            print(f'/voice audio contract rejected: {audio!r}', flush=True)
+
     async def send_event(self, **payload):
         await self.ws.send_str(json.dumps(payload, ensure_ascii=False))
 
@@ -911,6 +945,15 @@ class Session:
         """Invalidate in-flight synthesis so late audio cannot reach the client."""
         self.generation += 1
         self.aborted = True
+        # a partial 60 ms packet from the previous turn would bleed into the next
+        self._out_pcm_buf.clear()
+        self._out_packets = 0
+        if self._opus_enc is not None:
+            try:
+                self._opus_enc.encode(None)
+            except Exception:  # noqa: BLE001
+                pass
+            self._opus_enc = None
         queue = getattr(self, 'tts_queue', None)
         if queue is not None:
             while not queue.empty():
@@ -1080,7 +1123,7 @@ class Session:
                             clip = await thinking_clip(self.minimax_key, self.region,
                                                        self.model, self.voice)
                             if clip:
-                                await self.ws.send_bytes(clip)
+                                await self._send_audio(clip, self.generation, flush=True)
                     messages.append({
                         'role': 'assistant',
                         'content': '',
@@ -1183,6 +1226,11 @@ class Session:
         while True:
             item = await queue.get()
             if item is None:
+                # end of turn: flush the encoder's tail so the last partial frame is spoken
+                try:
+                    await self._send_audio(b'', self.generation, flush=True)
+                except Exception:  # noqa: BLE001
+                    pass
                 return
             kind, payload, generation = item
             if generation != self.generation:
@@ -1213,8 +1261,7 @@ class Session:
                     if generation != self.generation or self.aborted:
                         return
                     if chunk:
-                        self._mark_first_audio()
-                        await self.ws.send_bytes(chunk)
+                        await self._send_audio(chunk, generation)
                 return
             except Exception as exc:  # noqa: BLE001
                 print(f'/voice minimax stream failed: {type(exc).__name__} {exc}', flush=True)
@@ -1231,18 +1278,113 @@ class Session:
             return
         metrics['tts_ms'] = int((time.perf_counter() - metrics['t0']) * 1000)
 
+    # ------------------------------------------------------------ Opus (device)
+    def _ensure_opus_encoder(self):
+        if self._opus_enc is None:
+            import av
+            ctx = av.CodecContext.create('opus', 'w')
+            ctx.sample_rate = 24000
+            ctx.layout = 'mono'
+            ctx.format = 's16'
+            ctx.bit_rate = 24000
+            # 60 ms packets — the device requires exactly 1440 samples per packet
+            ctx.options = {'frame_duration': '60'}
+            self._opus_enc = ctx
+
+    def _ensure_opus_decoder(self):
+        if self._opus_dec is None:
+            import av
+            self._opus_dec = av.CodecContext.create('opus', 'r')
+            self._opus_resampler = av.AudioResampler(format='s16', layout='mono', rate=16000)
+
+    def _encode_opus(self, pcm: bytes) -> list[bytes]:
+        """One 2880-byte (60 ms @24k) frame -> zero or more Opus packets."""
+        import av
+        self._ensure_opus_encoder()
+        frame = av.AudioFrame.from_ndarray(
+            np.frombuffer(pcm, dtype=np.int16).reshape(1, -1), format='s16', layout='mono')
+        frame.sample_rate = 24000
+        frame.pts = 0
+        return [bytes(packet) for packet in (self._opus_enc.encode(frame) or [])]
+
+    def _flush_opus(self) -> list[bytes]:
+        if self._opus_enc is None:
+            return []
+        return [bytes(packet) for packet in (self._opus_enc.encode(None) or [])]
+
+    def _decode_opus(self, data: bytes) -> bytes:
+        """One raw Opus packet -> 16 kHz s16le mono PCM."""
+        import av
+        self._ensure_opus_decoder()
+        try:
+            frames = self._opus_dec.decode(av.packet.Packet(data))
+        except Exception:  # noqa: BLE001
+            return b''
+        out = bytearray()
+        for frame in frames:
+            for piece in self._opus_resampler.resample(frame):
+                out += piece.to_ndarray().tobytes()
+        return bytes(out)
+
+    def _reset_audio_encoder(self):
+        self._out_pcm_buf.clear()
+        self._out_packets = 0
+        if self._opus_enc is not None:
+            try:
+                self._opus_enc.encode(None)
+            except Exception:  # noqa: BLE001
+                pass
+            self._opus_enc = None
+
+    async def _send_audio(self, pcm: bytes, generation: int | None = None, flush: bool = False):
+        """Single exit for all downlink audio.
+
+        PCM clients get the original byte slices. Opus clients get fixed 60 ms
+        packets, the first few immediate and the rest paced to real playback so the
+        device's 8-packet decode queue never overflows.
+        """
+        if not pcm:
+            return
+        if self.audio_format != 'opus':
+            step = int(SR_OUT * 0.4) * 2
+            self._mark_first_audio()
+            for offset in range(0, len(pcm), step):
+                if generation is not None and generation != self.generation:
+                    return
+                await self.ws.send_bytes(pcm[offset:offset + step])
+            return
+
+        self._mark_first_audio()
+        self._out_pcm_buf += pcm
+        packets: list[bytes] = []
+        while len(self._out_pcm_buf) >= 2880:
+            block = bytes(self._out_pcm_buf[:2880])
+            del self._out_pcm_buf[:2880]
+            packets += self._encode_opus(block)
+        if flush:
+            if self._out_pcm_buf:
+                block = bytes(self._out_pcm_buf) + b'\x00' * (2880 - len(self._out_pcm_buf))
+                self._out_pcm_buf.clear()
+                packets += self._encode_opus(block)
+            packets += self._flush_opus()
+            self._opus_enc = None          # drained: next turn builds a fresh encoder
+
+        for packet in packets:
+            if generation is not None and generation != self.generation:
+                return
+            await self.ws.send_bytes(packet)
+            self._out_packets += 1
+            # first four go out immediately (keeps time-to-first-audio low);
+            # afterwards match playback so the device queue cannot pile up
+            if self._out_packets > 4:
+                await asyncio.sleep(0.055)
+
     async def _emit(self, pcm: bytes, generation: int | None = None):
         if not pcm:
             return
         if generation is None:
             generation = self.generation
-        # 400 ms frames: fewer round trips through the tunnel, smoother playback
-        step = int(SR_OUT * 0.4) * 2
-        self._mark_first_audio()
-        for offset in range(0, len(pcm), step):
-            if generation != self.generation:
-                return
-            await self.ws.send_bytes(pcm[offset:offset + step])
+        await self._send_audio(pcm, generation)
 
     async def _synthesize(self, sentence: str) -> bytes:
         emotion, sentence = take_emotion(sentence)
@@ -1355,8 +1497,12 @@ async def voice_handler(request):
                         session.history = load_history(session.session_id)
                         session.memory_facts = load_memory_facts(session.account)
                         session.reset_buffer()
+                        session._negotiate_audio(payload.get('audio'))
                         authenticated = True
-                        await session.send_event(type='ready')
+                        if session._ready_audio:
+                            await session.send_event(type='ready', audio=session._ready_audio)
+                        else:
+                            await session.send_event(type='ready')
                         await session.send_event(type='state', state='listening')
                     else:
                         await session.send_event(type='error', code='access_key_rejected')
@@ -1375,7 +1521,12 @@ async def voice_handler(request):
                     print('/voice closed: binary before start', flush=True)
                     await ws.close(code=AUTH_CLOSE, message=b'not_authenticated')
                     break
-                segment = session.feed(message.data)
+                incoming = message.data
+                if session.audio_format == 'opus':
+                    incoming = session._decode_opus(incoming)
+                    if not incoming:
+                        continue
+                segment = session.feed(incoming)
                 if segment:
                     if session.worker and not session.worker.done():
                         session.aborted = True
