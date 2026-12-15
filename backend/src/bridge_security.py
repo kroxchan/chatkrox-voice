@@ -58,7 +58,7 @@ def make_security(config):
     async def security(request, handler):
         headers = {'Access-Control-Allow-Origin': request.headers.get('Origin') or config.origin,
                    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-                   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+                   'Access-Control-Allow-Headers': 'Content-Type, Authorization, Device-Id, Client-Id, X-Device-Secret, Protocol-Version',
                    'Access-Control-Allow-Private-Network': 'true',
                    'Cache-Control': 'no-store', 'Vary': 'Origin'}
         if (request.host or '').lower() not in hosts:
@@ -70,7 +70,18 @@ def make_security(config):
             return web.Response(status=204, headers=headers)
         # WebSocket upgrade cannot carry an Authorization header from the browser;
         # /voice authenticates with the access key in its first message instead.
+        if request.path == '/activate':
+            response = await handler(request)
+            response.headers.update(headers)
+            return response
         if request.path == '/voice' and request.headers.get('Upgrade', '').lower() == 'websocket':
+            response = await handler(request)
+            response.headers.update(headers)
+            return response
+        # Device traffic authenticates itself (device token or device secret), not the
+        # browser access key. It still passes through the same rate budget below.
+        device_path = request.path.startswith('/chatkrox/')
+        if device_path and request.headers.get('Upgrade', '').lower() == 'websocket':
             response = await handler(request)
             response.headers.update(headers)
             return response
@@ -80,7 +91,7 @@ def make_security(config):
         if len(budget) >= 60:
             return web.json_response({'error': 'backend_rate_limit'}, status=429, headers=headers)
         budget.append(now)
-        if config.public:
+        if config.public and not device_path:
             supplied = request.headers.get('Authorization', '')
             expected = 'Bearer ' + config.access_key
             if not secrets.compare_digest(supplied.encode(), expected.encode()):
