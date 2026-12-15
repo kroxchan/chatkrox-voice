@@ -343,6 +343,13 @@ async def run():
     app.router.add_route('OPTIONS', '/minimax/voices', voices)
     app.router.add_route('POST', '/token', issue)
     app.router.add_route('OPTIONS', '/token', issue)
+    from device_api import (bootstrap_handler, activate_compat_handler,
+                            bind_page_handler, bind_handler, device_voice_handler)
+    app.router.add_route('POST', '/chatkrox/v1/device/bootstrap/', bootstrap_handler)
+    app.router.add_route('POST', '/chatkrox/v1/device/bootstrap/activate', activate_compat_handler)
+    app.router.add_route('GET', '/chatkrox/bind', bind_page_handler)
+    app.router.add_route('POST', '/chatkrox/bind', bind_handler)
+    app.router.add_route('GET', '/chatkrox/v1/voice/', device_voice_handler)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, config.listen, config.port).start()
